@@ -1,0 +1,30 @@
+{
+  "name": "@snapdrama/mastra-pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "mastra dev --env-file=../.env",
+    "example:story": "tsx --env-file=../.env example.ts story",
+    "example:script": "tsx --env-file=../.env example.ts script",
+    "example:critic": "tsx --env-file=../.env example.ts critic",
+    "example:media": "tsx --env-file=../.env example.ts media",
+    "example:full": "tsx --env-file=../.env example.ts full"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "^2.0.45",
+    "@aws-sdk/client-s3": "^3.600.0",
+    "@mastra/core": "latest",
+    "jsonrepair": "^3.14.0",
+    "ollama-ai-provider": "^1.2.0",
+    "undici": "^7.25.0",
+    "zod": "^3.23.0",
+    "zod-to-json-schema": "^3.25.2"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "mastra": "latest",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
