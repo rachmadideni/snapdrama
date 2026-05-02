@@ -140,8 +140,8 @@ export function JsonEditor({ value, onChange, placeholder, rows = 8, className }
           onChange={(e) => handleChange(e.target.value)}
           onBlur={handleBlur}
           onPaste={(e) => {
-            // Auto-parse on paste after a tick (value not yet updated)
-            setTimeout(() => tryParse(e.currentTarget.value), 0);
+            const el = e.currentTarget;
+            setTimeout(() => tryParse(el.value), 0);
           }}
           className="font-mono text-xs resize-y"
         />
