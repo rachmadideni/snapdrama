@@ -341,7 +341,8 @@ export const EpisodeScriptScoreSchema = z.object({
   hookLine: z.number().min(0).max(100),
   cliffLine: z.number().min(0).max(100),
   overall: z.number().min(0).max(100),
-  flags: z.array(ScriptFlagSchema),
+  flags: z.array(ScriptFlagSchema).optional().default([]),
+  lineIssues: z.array(z.any()).optional().default([]),
 });
 export type EpisodeScriptScore = z.infer<typeof EpisodeScriptScoreSchema>;
 

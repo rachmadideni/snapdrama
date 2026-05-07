@@ -2,18 +2,27 @@ import { Queue } from "bullmq";
 import IORedis from "ioredis";
 import type { Brief } from "@snapdrama/mastra-pipeline";
 
-export type PipelineJobType = "full" | "story" | "script" | "critic" | "media";
+export type PipelineJobType =
+  | "full" | "story" | "script" | "critic" | "media"
+  | "inject-arc" | "inject-beats" | "inject-voices" | "save-manual";
 
 export interface PipelineJobData {
   type: PipelineJobType;
   brief: Brief;
+  projectId?: string; // present for all new jobs, absent for legacy inject routes
+  arc?: unknown;
+  beatSheets?: unknown[];
+  voiceProfiles?: unknown[];
+  scripts?: unknown[];
 }
 
 export interface PipelineJobResult {
   type: PipelineJobType;
   status: "success" | "failed";
+  projectId?: string;
   manifestUrl?: string;
   error?: string;
+  bible?: { arc?: Record<string, unknown> };
 }
 
 // Shared Redis connection for web/ API routes.

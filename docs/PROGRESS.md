@@ -7,7 +7,7 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started · ❌ blocked
 ---
 
 ## Sprint 0 — Foundation
-**Target:** adapters working, DB migrated
+**Target:** adapters working, DB migrated, pipeline persistence wired
 **Status:** ✅ Complete (2026-05-07)
 
 - [x] S0.1a  BytePlus LLM adapter (`mastra/lib/providers/llm/byteplus-ark.ts`)
@@ -22,10 +22,24 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started · ❌ blocked
 - [x] S0.2b  DB schema: `location_ref_packs` table
 - [x] S0.2c  DB schema: `clips` table (per scene clip)
 - [x] S0.2d  DB schema: `cost_events` table
-- [x] S0.2e  Drizzle migration: generate ✅ · push ⏳ (needs Docker PG running)
+- [x] S0.2e  Drizzle migration: generate ✅ · push ✅
 - [x] S0.3a  BullMQ: add `media-image` queue (concurrency: 10)
 - [x] S0.3b  BullMQ: add `media-video` queue (concurrency: 2)
 - [x] S0.3c  BullMQ: add `media-audio` queue (concurrency: 5)
+
+### S0.4 — DB Persistence (pipeline stages save to DB)
+- [x] S0.4a  `pipeline.job.ts`: after story stage → upsert `projects.arc` + `projects.beatSheets`
+- [x] S0.4b  `pipeline.job.ts`: after script stage → upsert `projects.scripts` + `projects.voiceProfiles`
+- [x] S0.4c  `pipeline.job.ts`: after critic stage → upsert `projects.criticReport`
+- [x] S0.4d  `pipeline.job.ts`: resume-from-DB — load Bible/ScriptPackage from DB, skip re-running stages
+- [x] S0.4e  `pipeline/start` API: create project record at job start, return `projectId` alongside `jobId`
+- [x] S0.4f  Worker: `projectId` in job data, passed to all DB writes via `worker/src/db.ts`
+
+### S0.5 — UI Bug Fixes
+- [x] S0.5a  `worker/src/queues.ts`: `bible?: { arc? }` added to `PipelineJobResult`
+- [x] S0.5b  `pipeline.job.ts`: all stages return `bible.arc` in result — fixes LIVE PREVIEW
+- [x] S0.5c  `web/app/studio/review/page.tsx`: shows actual arc data (title, theme, hook, twist)
+             + "Run Critic" and "Continue to Media" buttons with projectId passed for resume
 
 ---
 

@@ -23,7 +23,7 @@ export interface PipelineJobData {
   bibleId?: string;
   scriptPackageId?: string;
   criticReportId?: string;
-  projectId?: string;
+  projectId: string;          // always present — created by pipeline/start API
   episodes?: number[];
   tasks?: { ep: number; beat: number }[];
   characterRefs?: Record<string, string>;
@@ -32,9 +32,11 @@ export interface PipelineJobData {
 export interface PipelineJobResult {
   type: PipelineJobType;
   status: "success" | "failed";
+  projectId?: string;
   outputId?: string;
   manifestUrl?: string;
   error?: string;
+  bible?: { arc?: Record<string, unknown> }; // for generating-view LIVE PREVIEW
 }
 
 // ── Media job types ───────────────────────────────────────────────────────────

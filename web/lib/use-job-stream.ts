@@ -10,6 +10,8 @@ export interface JobStreamEvent {
   state?: JobState;
   progress?: number;
   result?: unknown;
+  brief?: Record<string, unknown>;
+  projectId?: string;
   reason?: string;
   message?: string;
 }
@@ -18,6 +20,8 @@ export interface UseJobStreamResult {
   state: JobState;
   progress: number;
   result: unknown;
+  brief: Record<string, unknown> | null;
+  projectId: string | null;
   error: string | null;
   elapsedSec: number;
 }
@@ -26,6 +30,8 @@ export function useJobStream(jobId: string | null): UseJobStreamResult {
   const [state, setState] = useState<JobState>("idle");
   const [progress, setProgress] = useState(0);
   const [result, setResult] = useState<unknown>(null);
+  const [brief, setBrief] = useState<Record<string, unknown> | null>(null);
+  const [projectId, setProjectId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const startRef = useRef<number | null>(null);
@@ -51,6 +57,8 @@ export function useJobStream(jobId: string | null): UseJobStreamResult {
         setState("completed");
         setProgress(100);
         setResult(data.result);
+        if (data.brief) setBrief(data.brief as Record<string, unknown>);
+        if (data.projectId) setProjectId(data.projectId as string);
         es.close();
         if (timerRef.current) clearInterval(timerRef.current);
       } else if (data.type === "failed") {
@@ -79,5 +87,5 @@ export function useJobStream(jobId: string | null): UseJobStreamResult {
     };
   }, [jobId]);
 
-  return { state, progress, result, error, elapsedSec };
+  return { state, progress, result, brief, projectId, error, elapsedSec };
 }

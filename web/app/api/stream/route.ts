@@ -50,7 +50,12 @@ export async function GET(req: NextRequest) {
         send({ type: "progress", jobId, state, progress });
 
         if (state === "completed") {
-          send({ type: "completed", result: job.returnvalue });
+          send({
+            type: "completed",
+            result: job.returnvalue,
+            brief: job.data?.brief,
+            projectId: job.data?.projectId,
+          });
           close();
           return;
         }
