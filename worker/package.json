@@ -8,9 +8,14 @@
     "start": "tsx --env-file=../.env src/index.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.600.0",
     "@snapdrama/mastra-pipeline": "*",
     "bullmq": "^5.0.0",
+    "drizzle-orm": "^0.44.2",
     "ioredis": "^5.3.0",
+    "p-limit": "^6.2.0",
+    "playwright": "^1.50.0",
+    "postgres": "^3.4.7",
     "undici": "^7.25.0"
   },
   "devDependencies": {

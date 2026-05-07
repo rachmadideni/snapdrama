@@ -1,4 +1,4 @@
-import { ollamaQwen25Snap } from "../lib/ollama";
+import { generationModel, scoringModel, fastModel } from "../lib/models";
 import { Agent } from "@mastra/core/agent";
 
 export const VOICE_ID_MAP: Record<string, string> = {
@@ -11,7 +11,7 @@ export const VOICE_ID_MAP: Record<string, string> = {
 export const sceneDesignerAgent = new Agent({
   id: "scene-designer",
   name: "SceneDesigner",
-  model: ollamaQwen25Snap,
+  model: generationModel,
   instructions: `
 Design visual direction for microdrama episodes in 9:16 vertical format.
 
@@ -34,7 +34,7 @@ Output: EpisodeSceneDesignSchema per episode.
 export const imageGeneratorAgent = new Agent({
   id: "image-generator",
   name: "ImageGenerator",
-  model: ollamaQwen25Snap,
+  model: fastModel,
   instructions: `
 Generate one image per beat using imageGenerateTool.
 
@@ -47,7 +47,7 @@ Output: EpisodeImagesSchema (all frames for the episode).
 export const voiceSynthAgent = new Agent({
   id: "voice-synth",
   name: "VoiceSynthAgent",
-  model: ollamaQwen25Snap,
+  model: fastModel,
   instructions: `
 Synthesize all dialogue lines for an episode and stitch into one audio track.
 
@@ -62,7 +62,7 @@ Output: EpisodeVoiceSchema.
 export const subtitleGeneratorAgent = new Agent({
   id: "subtitle-generator",
   name: "SubtitleGenerator",
-  model: ollamaQwen25Snap,
+  model: fastModel,
   instructions: `
 Generate SRT and WebVTT subtitles for one episode from script lines + voice timings.
 
@@ -78,7 +78,7 @@ Output: EpisodeSubtitleSchema.
 export const videoAssemblerAgent = new Agent({
   id: "video-assembler",
   name: "VideoAssembler",
-  model: ollamaQwen25Snap,
+  model: fastModel,
   instructions: `
 Assemble final episode video from images + audio + subtitles via videoAssembleTool.
 
@@ -93,7 +93,7 @@ Output: EpisodeVideoAssetSchema.
 export const manifestBuilderAgent = new Agent({
   id: "manifest-builder",
   name: "ManifestBuilder",
-  model: ollamaQwen25Snap,
+  model: fastModel,
   instructions: `
 Build series manifest JSON from all episode video assets.
 

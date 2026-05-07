@@ -9,7 +9,7 @@ const StartBodySchema = z.object({
     genre: z.enum(["romance", "revenge", "mystery", "thriller", "comedy", "fantasy"]),
     tone: z.enum(["dramatic", "campy", "dark", "uplifting", "tragic"]),
     audience: z.string(),
-    language: z.enum(["en", "id", "zh", "es"]),
+    language: z.enum(["en", "id"]),
     episodes: z.coerce.number().int(),
     episodeLengthSec: z.coerce.number().int(),
     format: z.enum(["9:16", "16:9", "1:1"]),

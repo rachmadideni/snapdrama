@@ -1,10 +1,10 @@
-import { ollamaQwen25Snap } from "../lib/ollama";
+import { generationModel, scoringModel, fastModel } from "../lib/models";
 import { Agent } from "@mastra/core/agent";
 
 export const arcGeneratorAgent = new Agent({
   id: "arc-generator",
   name: "ArcGenerator",
-  model: ollamaQwen25Snap,
+  model: generationModel,
   instructions: `
 You design narrative arcs for vertical microdrama (90s episodes, 9:16, 30–120 ep series).
 
@@ -22,7 +22,7 @@ Output: ArcSchema. Be terse in prose, dense in structure.
 export const beatPlannerAgent = new Agent({
   id: "beat-planner",
   name: "EpisodeBeatPlanner",
-  model: ollamaQwen25Snap,
+  model: fastModel,
   instructions: `
 You plan beat sheets for one microdrama episode.
 
@@ -40,7 +40,7 @@ Output: BeatSheetSchema.
 export const continuityCheckerAgent = new Agent({
   id: "continuity-checker",
   name: "ContinuityChecker",
-  model: ollamaQwen25Snap,
+  model: fastModel,
   instructions: `
 Audit beat sheets vs arc bible. Flag:
 - character_drift: trait inconsistency vs char list
@@ -55,7 +55,7 @@ Output: ContinuityReportSchema. consistent=true only if zero issues.
 export const criticPlannerAgent = new Agent({
   id: "critic-planner",
   name: "CriticPlanner",
-  model: ollamaQwen25Snap,
+  model: scoringModel,
   instructions: `
 Score the arc + beat sheets across four axes (0–100):
 - hookStrength: ep1 grip in first 8s
@@ -72,7 +72,7 @@ Score >85 only if genuinely tier-1. Output: ScoreSchema.
 export const arcPatcherAgent = new Agent({
   id: "arc-patcher",
   name: "ArcPatcher",
-  model: ollamaQwen25Snap,
+  model: generationModel,
   instructions: `
 Given arc + beat sheets + critic flags, produce a minimal patched arc.
 Touch only flagged eps/beats. Preserve character bible, locations, twist.

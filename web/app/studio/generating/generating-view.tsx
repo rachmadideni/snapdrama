@@ -1,11 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { AgentPipelineStepper } from "@/components/agent-pipeline-stepper";
 import { AgentTrace } from "@/components/agent-trace";
 import { ArcPreview } from "@/components/arc-preview";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 import { useJobStream } from "@/lib/use-job-stream";
 
 function formatTime(sec: number) {
@@ -33,30 +31,13 @@ export function GeneratingView({ jobId }: GeneratingViewProps) {
   const showPreview = progress >= 80 || isCompleted;
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Header */}
-      <header className="border-b px-6 py-3 flex items-center justify-between">
-        <nav className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <span className="font-semibold text-foreground">SnapDrama</span>
-          <span>▸</span>
-          <span>Studio</span>
-          <span>▸</span>
-          <span className="text-foreground">Generating</span>
-        </nav>
-        {/* Timer */}
+    <div className="mx-auto max-w-2xl px-6 py-10 space-y-8">
+      {/* Timer */}
+      <div className="flex items-center justify-end">
         <span className="text-sm tabular-nums text-muted-foreground font-mono">
           ⏱ {formatTime(elapsedSec)}
         </span>
-      </header>
-
-      <main className="mx-auto max-w-2xl px-6 py-10 space-y-8">
-        {/* Stepper */}
-        <AgentPipelineStepper
-          activeStage="story"
-          completedStages={isCompleted ? ["story"] : []}
-        />
-
-        <Separator />
+      </div>
 
         {/* Status heading */}
         <div className="flex items-center gap-2">
@@ -133,7 +114,6 @@ export function GeneratingView({ jobId }: GeneratingViewProps) {
             </Button>
           )}
         </div>
-      </main>
     </div>
   );
 }

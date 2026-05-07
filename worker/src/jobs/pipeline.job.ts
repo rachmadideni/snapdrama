@@ -1,4 +1,5 @@
 import type { Job } from "bullmq";
+import { processBrowserImageJob } from "./browser-image.job.js";
 import {
   runFullPipeline,
   runStoryPlanning,
@@ -150,6 +151,10 @@ export async function processPipelineJob(
       await job.updateProgress(100);
       console.log(`[worker] inject-voices done — avgScore ${pkg.batchScore.avgOverall}`);
       return { type, status: "success" };
+    }
+
+    case "browser-image-gen": {
+      return processBrowserImageJob(job);
     }
 
     case "full":

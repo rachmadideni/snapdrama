@@ -28,11 +28,16 @@ const HOOKS = [
   { id: "romance_tension", label: "Romance tension" },
 ] as const;
 
+import type { PipelineStage } from "@/components/pipeline-tabs";
+
 interface BriefFormProps {
   onCancel?: () => void;
+  onNavigate?: (stage: PipelineStage, step: string) => void;
+  activeStep?: string;
+  onProjectSaved?: (projectId: string) => void;
 }
 
-export function BriefForm({ onCancel }: BriefFormProps) {
+export function BriefForm({ onCancel, onNavigate, activeStep = "brief", onProjectSaved }: BriefFormProps) {
   const router = useRouter();
   const [refInput, setRefInput] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -44,10 +49,18 @@ export function BriefForm({ onCancel }: BriefFormProps) {
   const [promptCopied, setPromptCopied] = useState(false);
   const [arcJson, setArcJson] = useState("");
   const [arcJsonError, setArcJsonError] = useState<string | null>(null);
+  const [isAdvancingToCharacters, setIsAdvancingToCharacters] = useState(false);
+
+  // Stage 1.5 — character sheets
+  const [parsedArc, setParsedArc] = useState<unknown>(null);
+  const [charactersPromptText, setCharactersPromptText] = useState<string | null>(null);
+  const [charactersPromptCopied, setCharactersPromptCopied] = useState(false);
+  const [charactersJson, setCharactersJson] = useState("");
+  const [charactersJsonError, setCharactersJsonError] = useState<string | null>(null);
   const [isAdvancingToBeats, setIsAdvancingToBeats] = useState(false);
+  const [parsedCharacterSheets, setParsedCharacterSheets] = useState<unknown>(null);
 
   // Stage 2 — beat sheets
-  const [parsedArc, setParsedArc] = useState<unknown>(null);
   const [beatsPromptText, setBeatsPromptText] = useState<string | null>(null);
   const [beatsPromptCopied, setBeatsPromptCopied] = useState(false);
   const [beatsJson, setBeatsJson] = useState("");
@@ -69,6 +82,7 @@ export function BriefForm({ onCancel }: BriefFormProps) {
   const [scriptsJson, setScriptsJson] = useState("");
   const [scriptsJsonError, setScriptsJsonError] = useState<string | null>(null);
   const [isInjectingScripts, setIsInjectingScripts] = useState(false);
+  const [savedProjectId, setSavedProjectId] = useState<string | null>(null);
 
   const {
     register,
@@ -134,6 +148,19 @@ export function BriefForm({ onCancel }: BriefFormProps) {
         return;
       }
       setPromptText(json.prompt);
+
+      const saveRes = await fetch("/api/project", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brief: getValues() }),
+      });
+      const saveJson = await saveRes.json();
+      if (saveRes.ok && saveJson.projectId) {
+        setSavedProjectId(saveJson.projectId);
+        onProjectSaved?.(saveJson.projectId);
+      }
+
+      onNavigate?.("story", "arc");
     } catch {
       setSubmitError("Cannot connect to server.");
     } finally {
@@ -148,7 +175,8 @@ export function BriefForm({ onCancel }: BriefFormProps) {
     setTimeout(() => setPromptCopied(false), 2000);
   };
 
-  const handleAdvanceToBeats = async () => {
+  // After arc pasted → get character sheets prompt
+  const handleAdvanceToCharacters = async () => {
     setArcJsonError(null);
     let arc: unknown;
     try {
@@ -157,9 +185,9 @@ export function BriefForm({ onCancel }: BriefFormProps) {
       setArcJsonError("Invalid JSON — check format.");
       return;
     }
-    setIsAdvancingToBeats(true);
+    setIsAdvancingToCharacters(true);
     try {
-      const res = await fetch("/api/pipeline/beats-prompt", {
+      const res = await fetch("/api/pipeline/characters-prompt", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ brief: getValues(), arc }),
@@ -169,14 +197,51 @@ export function BriefForm({ onCancel }: BriefFormProps) {
         const detail = json.issues
           ? json.issues.map((i: { path: string[]; message: string }) => `${i.path.join(".")}: ${i.message}`).join(" | ")
           : null;
-        setArcJsonError(detail ?? json.error ?? "Failed to build beats prompt.");
+        setArcJsonError(detail ?? json.error ?? "Failed to build characters prompt.");
         return;
       }
       setParsedArc(arc);
-      setBeatsPromptText(json.prompt);
+      setCharactersPromptText(json.prompt);
       setArcJsonError(null);
+      onNavigate?.("story", "characters");
     } catch {
       setArcJsonError("Cannot connect to server.");
+    } finally {
+      setIsAdvancingToCharacters(false);
+    }
+  };
+
+  // After characters pasted → get beats prompt
+  const handleAdvanceToBeats = async () => {
+    setCharactersJsonError(null);
+    let characterSheets: unknown;
+    try {
+      characterSheets = JSON.parse(charactersJson);
+    } catch {
+      setCharactersJsonError("Invalid JSON — check format.");
+      return;
+    }
+    setIsAdvancingToBeats(true);
+    try {
+      const res = await fetch("/api/pipeline/beats-prompt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brief: getValues(), arc: parsedArc }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        const detail = json.issues
+          ? json.issues.map((i: { path: string[]; message: string }) => `${i.path.join(".")}: ${i.message}`).join(" | ")
+          : null;
+        setCharactersJsonError(detail ?? json.error ?? "Failed to build beats prompt.");
+        return;
+      }
+      setParsedCharacterSheets(characterSheets);
+      setBeatsPromptText(json.prompt);
+      setCharactersJsonError(null);
+      onNavigate?.("story", "beat-sheets");
+    } catch {
+      setCharactersJsonError("Cannot connect to server.");
     } finally {
       setIsAdvancingToBeats(false);
     }
@@ -209,6 +274,7 @@ export function BriefForm({ onCancel }: BriefFormProps) {
       setParsedBeatSheets(beatSheets);
       setVoicesPromptText(json.prompt);
       setBeatsJsonError(null);
+      onNavigate?.("story", "voice-profiles");
     } catch {
       setBeatsJsonError("Cannot connect to server.");
     } finally {
@@ -243,6 +309,7 @@ export function BriefForm({ onCancel }: BriefFormProps) {
       setParsedVoiceProfiles(voiceProfiles);
       setScriptsPromptText(json.prompt);
       setVoicesJsonError(null);
+      onNavigate?.("story", "dialogue");
     } catch {
       setVoicesJsonError("Cannot connect to server.");
     } finally {
@@ -264,17 +331,30 @@ export function BriefForm({ onCancel }: BriefFormProps) {
       const res = await fetch("/api/pipeline/inject-scripts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ brief: getValues(), arc: parsedArc, beatSheets: parsedBeatSheets, voiceProfiles: parsedVoiceProfiles, scripts }),
+        body: JSON.stringify({
+          brief: getValues(),
+          prompts: {
+            arc: promptText ?? undefined,
+            beats: beatsPromptText ?? undefined,
+            voices: voicesPromptText ?? undefined,
+            scripts: scriptsPromptText ?? undefined,
+          },
+          arc: parsedArc,
+          beatSheets: parsedBeatSheets,
+          voiceProfiles: parsedVoiceProfiles,
+          scripts,
+        }),
       });
       const json = await res.json();
-      if (!res.ok || !json.jobId) {
+      if (!res.ok || !json.projectId) {
         const detail = json.issues
           ? json.issues.map((i: { path: string[]; message: string }) => `${i.path.join(".")}: ${i.message}`).join(" | ")
           : null;
         setScriptsJsonError(detail ?? json.error ?? "Failed to save pipeline.");
         return;
       }
-      router.push(`/studio/generating?jobId=${json.jobId}`);
+      setSavedProjectId(json.projectId);
+      onProjectSaved?.(json.projectId);
     } catch {
       setScriptsJsonError("Cannot connect to server.");
     } finally {
@@ -313,6 +393,7 @@ export function BriefForm({ onCancel }: BriefFormProps) {
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+      {activeStep === "brief" && (<>
       {/* Logline */}
       <div className="space-y-1.5">
         <LabelWithTooltip
@@ -404,8 +485,6 @@ export function BriefForm({ onCancel }: BriefFormProps) {
             <SelectContent>
               <SelectItem value="en">EN — English</SelectItem>
               <SelectItem value="id">ID — Bahasa Indonesia</SelectItem>
-              <SelectItem value="zh">ZH — Chinese</SelectItem>
-              <SelectItem value="es">ES — Spanish</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -539,17 +618,17 @@ export function BriefForm({ onCancel }: BriefFormProps) {
           </Button>
         </div>
       </div>
+      </>)}
 
       {/* Stage 1 — arc prompt + paste */}
-      {promptText && (
+      {activeStep === "arc" && promptText && (
         <>
-          <Separator />
-          <div className="space-y-1">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Step 1 — Arc</p>
-          </div>
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <Label className="text-sm font-medium">Arc Prompt</Label>
+              <LabelWithTooltip
+              label="Arc Prompt"
+              tip="Arc adalah kerangka narasi keseluruhan serial — tema utama, karakter, lokasi, twist, dan sinopsis tiap episode. Hasil JSON dari ChatGPT ini jadi fondasi seluruh pipeline berikutnya."
+            />
               <Button type="button" variant="outline" size="sm" onClick={copyToClipboard}>
                 {promptCopied ? "Copied!" : "Copy to clipboard"}
               </Button>
@@ -558,7 +637,7 @@ export function BriefForm({ onCancel }: BriefFormProps) {
               readOnly
               rows={10}
               value={promptText}
-              className="font-mono text-xs resize-y"
+              className="font-mono text-xs resize-y max-h-64 overflow-y-auto"
             />
             <p className="text-xs text-muted-foreground">
               Paste into ChatGPT → get JSON → paste below.
@@ -578,11 +657,65 @@ export function BriefForm({ onCancel }: BriefFormProps) {
               )}
               <Button
                 type="button"
-                disabled={!arcJson.trim() || isAdvancingToBeats}
+                disabled={!arcJson.trim() || isAdvancingToCharacters}
+                onClick={handleAdvanceToCharacters}
+                className="w-full"
+              >
+                {isAdvancingToCharacters ? "Building character sheets prompt…" : "Continue to Character Sheets →"}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Stage 1.5 — character sheets prompt + paste */}
+      {activeStep === "characters" && charactersPromptText && (
+        <>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <Label className="text-sm font-medium">Character Sheets Prompt</Label>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(charactersPromptText);
+                  setCharactersPromptCopied(true);
+                  setTimeout(() => setCharactersPromptCopied(false), 2000);
+                }}
+              >
+                {charactersPromptCopied ? "Copied!" : "Copy to clipboard"}
+              </Button>
+            </div>
+            <Textarea
+              readOnly
+              rows={10}
+              value={charactersPromptText}
+              className="font-mono text-xs resize-y max-h-64 overflow-y-auto"
+            />
+            <p className="text-xs text-muted-foreground">
+              Paste into ChatGPT → get JSON array → paste below.
+            </p>
+          </div>
+
+          {!beatsPromptText && (
+            <div className="space-y-3">
+              <Label className="text-sm font-medium">Paste Character Sheets JSON</Label>
+              <JsonEditor
+                value={charactersJson}
+                onChange={setCharactersJson}
+                placeholder='[{ "name": "Elena Cruz", "physicalDescription": "...", "typicalOutfit": "...", "visualPromptSnippet": "..." }, ...]'
+              />
+              {charactersJsonError && (
+                <p className="text-sm text-destructive">{charactersJsonError}</p>
+              )}
+              <Button
+                type="button"
+                disabled={!charactersJson.trim() || isAdvancingToBeats}
                 onClick={handleAdvanceToBeats}
                 className="w-full"
               >
-                {isAdvancingToBeats ? "Building beats prompt…" : "Continue with this Arc →"}
+                {isAdvancingToBeats ? "Building beats prompt…" : "Continue with Beat Sheets →"}
               </Button>
             </div>
           )}
@@ -590,12 +723,8 @@ export function BriefForm({ onCancel }: BriefFormProps) {
       )}
 
       {/* Stage 2 — beat sheets prompt + paste */}
-      {beatsPromptText && (
+      {activeStep === "beat-sheets" && beatsPromptText && (
         <>
-          <Separator />
-          <div className="space-y-1">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Step 2 — Beat Sheets</p>
-          </div>
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <Label className="text-sm font-medium">Beat Sheets Prompt</Label>
@@ -616,7 +745,7 @@ export function BriefForm({ onCancel }: BriefFormProps) {
               readOnly
               rows={10}
               value={beatsPromptText}
-              className="font-mono text-xs resize-y"
+              className="font-mono text-xs resize-y max-h-64 overflow-y-auto"
             />
             <p className="text-xs text-muted-foreground">
               Paste into ChatGPT → get JSON array → paste below.
@@ -648,12 +777,8 @@ export function BriefForm({ onCancel }: BriefFormProps) {
       )}
 
       {/* Stage 3 — voice profiles prompt + paste */}
-      {voicesPromptText && (
+      {activeStep === "voice-profiles" && voicesPromptText && (
         <>
-          <Separator />
-          <div className="space-y-1">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Step 3 — Voice Profiles</p>
-          </div>
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <Label className="text-sm font-medium">Voice Profiles Prompt</Label>
@@ -674,7 +799,7 @@ export function BriefForm({ onCancel }: BriefFormProps) {
               readOnly
               rows={8}
               value={voicesPromptText}
-              className="font-mono text-xs resize-y"
+              className="font-mono text-xs resize-y max-h-64 overflow-y-auto"
             />
             <p className="text-xs text-muted-foreground">
               Paste into ChatGPT → get JSON array → paste below.
@@ -706,12 +831,8 @@ export function BriefForm({ onCancel }: BriefFormProps) {
       )}
 
       {/* Stage 4 — scripts / dialogue prompt + paste */}
-      {scriptsPromptText && (
+      {activeStep === "dialogue" && scriptsPromptText && (
         <>
-          <Separator />
-          <div className="space-y-1">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Step 4 — Dialogue Scripts</p>
-          </div>
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <Label className="text-sm font-medium">Dialogue Scripts Prompt</Label>
@@ -732,7 +853,7 @@ export function BriefForm({ onCancel }: BriefFormProps) {
               readOnly
               rows={10}
               value={scriptsPromptText}
-              className="font-mono text-xs resize-y"
+              className="font-mono text-xs resize-y max-h-64 overflow-y-auto"
             />
             <p className="text-xs text-muted-foreground">
               Paste into ChatGPT → get JSON array → paste below → pipeline saved.
@@ -757,6 +878,11 @@ export function BriefForm({ onCancel }: BriefFormProps) {
             >
               {isInjectingScripts ? "Saving pipeline…" : "Save Complete Pipeline →"}
             </Button>
+            {savedProjectId && (
+              <div className="rounded-md border border-green-500/30 bg-green-500/10 px-4 py-3 text-sm text-green-700 dark:text-green-400">
+                Pipeline saved. Project ID: <span className="font-mono font-medium">{savedProjectId}</span>
+              </div>
+            )}
           </div>
         </>
       )}

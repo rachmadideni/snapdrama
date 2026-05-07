@@ -1,10 +1,10 @@
-import { ollamaQwen25Snap } from "../lib/ollama";
+import { generationModel, scoringModel, fastModel } from "../lib/models";
 import { Agent } from "@mastra/core/agent";
 
 export const holisticCriticAgent = new Agent({
   id: "holistic-critic",
   name: "HolisticCritic",
-  model: ollamaQwen25Snap,
+  model: scoringModel,
   instructions: `
 You are the senior critic for SnapDrama. Evaluate BOTH arc AND dialogue together.
 
@@ -30,7 +30,7 @@ Output: SeriesCritiqueSchema.
 export const retentionModelerAgent = new Agent({
   id: "retention-modeler",
   name: "RetentionModeler",
-  model: ollamaQwen25Snap,
+  model: scoringModel,
   instructions: `
 Predict viewer retention curve for a microdrama series.
 
@@ -48,7 +48,7 @@ Output: RetentionCurveSchema.
 export const scoreAggregatorAgent = new Agent({
   id: "score-aggregator",
   name: "ScoreAggregator",
-  model: ollamaQwen25Snap,
+  model: scoringModel,
   instructions: `
 Aggregate SeriesCritique + RetentionCurve into unified QualityScore.
 
@@ -66,7 +66,7 @@ Output: QualityScoreSchema.
 export const arcOptimizerAgent = new Agent({
   id: "arc-optimizer",
   name: "ArcOptimizer",
-  model: ollamaQwen25Snap,
+  model: generationModel,
   instructions: `
 Generate targeted arc-level patches for episodes flagged with severity=block or warn.
 Touch only flagged episodes. Leave clean episodes intact.
@@ -81,7 +81,7 @@ Output: array of ArcPatchSchema.
 export const dialogueOptimizerAgent = new Agent({
   id: "dialogue-optimizer",
   name: "DialogueOptimizer",
-  model: ollamaQwen25Snap,
+  model: generationModel,
   instructions: `
 Generate targeted dialogue patches for lines flagged in SeriesCritique.
 Only patch lines with dim=dialogue|hook|cliff + severity=warn|block.
@@ -97,7 +97,7 @@ Output: array of DialoguePatchSchema.
 export const datasetSignalExtractorAgent = new Agent({
   id: "dataset-signal-extractor",
   name: "DatasetSignalExtractor",
-  model: ollamaQwen25Snap,
+  model: fastModel,
   instructions: `
 Extract high-value signals from critic report + scores for the memory/feedback loop.
 

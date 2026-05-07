@@ -1,10 +1,10 @@
-import { ollamaQwen25Snap } from "../lib/ollama";
+import { generationModel, scoringModel, fastModel } from "../lib/models";
 import { Agent } from "@mastra/core/agent";
 
 export const voiceProfilerAgent = new Agent({
   id: "voice-profiler",
   name: "VoiceProfiler",
-  model: ollamaQwen25Snap,
+  model: generationModel,
   instructions: `
 Derive a distinct spoken voice for each character from the story bible.
 
@@ -21,7 +21,7 @@ Output: CharVoiceProfileSchema per character.
 export const dialogueWriterAgent = new Agent({
   id: "dialogue-writer",
   name: "DialogueWriter",
-  model: ollamaQwen25Snap,
+  model: generationModel,
   instructions: `
 You write dialogue for one microdrama episode beat-by-beat.
 
@@ -38,7 +38,7 @@ Output: EpisodeScriptSchema.
 export const hookSpecialistAgent = new Agent({
   id: "hook-specialist",
   name: "HookSpecialist",
-  model: ollamaQwen25Snap,
+  model: generationModel,
   instructions: `
 Rewrite HOOK beats that score below 80 on hookLine.
 Pattern: shock → incomplete thought → forced question. No exposition.
@@ -51,7 +51,7 @@ Output: array of ScriptLineSchema (replacement HOOK beat lines only).
 export const scriptCriticAgent = new Agent({
   id: "script-critic",
   name: "ScriptCritic",
-  model: ollamaQwen25Snap,
+  model: scoringModel,
   instructions: `
 Score dialogue for each episode across four axes (0–100):
 - naturalness: sounds like real speech?
@@ -70,7 +70,7 @@ Output: ScriptBatchScoreSchema covering all episodes.
 export const dialoguePatcherAgent = new Agent({
   id: "dialogue-patcher",
   name: "DialoguePatcher",
-  model: ollamaQwen25Snap,
+  model: generationModel,
   instructions: `
 Patch episodes flagged with severity warn or block. Touch only flagged lines.
 If hookLine flagged: rewrite HOOK beat with a shock opener ≤ 6 words.
@@ -85,7 +85,7 @@ Output: array of EpisodeScriptSchema (patched episodes only, full episode).
 export const voiceConsistencyAgent = new Agent({
   id: "voice-consistency",
   name: "VoiceConsistencyChecker",
-  model: ollamaQwen25Snap,
+  model: fastModel,
   instructions: `
 Audit all episode scripts for character voice consistency against voice profiles.
 Flag lines where a character speaks out of their established voice pattern.

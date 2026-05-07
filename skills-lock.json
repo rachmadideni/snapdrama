@@ -7,11 +7,23 @@
       "skillPath": "skills/cloudflare/SKILL.md",
       "computedHash": "44858fa40396bc5a664e816aac0409fad0a8c801b5126f249bf7c29c0e188f6c"
     },
+    "flux": {
+      "source": "Pixazo-AI/skills",
+      "sourceType": "github",
+      "skillPath": "skills/flux/SKILL.md",
+      "computedHash": "285ad6dc403c2452f1298bc4dc0ea4969d93830888dedc0662e257672b78463b"
+    },
     "mastra": {
       "source": "mastra-ai/skills",
       "sourceType": "github",
       "skillPath": "skills/mastra/SKILL.md",
       "computedHash": "7b9328f6bdd63a0ef2f4071d239dd4ee41dc8731256d08146aa70bfbae5bc690"
+    },
+    "tracks": {
+      "source": "Pixazo-AI/skills",
+      "sourceType": "github",
+      "skillPath": "skills/tracks/SKILL.md",
+      "computedHash": "26d2c0e5ea9048d08fc6dd24a4a574bb86e997db9fed62b24014290ea7f11e59"
     }
   }
 }

@@ -7,7 +7,7 @@ const BriefSchema = z.object({
   genre: z.enum(["romance", "revenge", "mystery", "thriller", "comedy", "fantasy"]),
   tone: z.enum(["dramatic", "campy", "dark", "uplifting", "tragic"]),
   audience: z.string(),
-  language: z.enum(["en", "id", "zh", "es"]),
+  language: z.enum(["en", "id"]),
   episodes: z.coerce.number().int().min(1).max(120),
   episodeLengthSec: z.coerce.number().int().min(30).max(300),
   format: z.enum(["9:16", "16:9", "1:1"]),
