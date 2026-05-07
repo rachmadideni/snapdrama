@@ -24,3 +24,19 @@ npm-debug.log*
 # OS
 .DS_Store
 Thumbs.db
+
+# Worker — Playwright browser profile (huge binary cache, never commit)
+worker/.playwright-profile/
+worker/.playwright-profile
+
+# Worker — session files (may contain auth tokens)
+worker/.ndstudio-session.json
+worker/*-session.json
+
+# Worker — debug artifacts
+worker/debug-*.png
+worker/debug-*.jpg
+worker/*.pma
+
+# Docs — raw transcripts / research artifacts (not source)
+docs/*.txt
