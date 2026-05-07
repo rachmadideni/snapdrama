@@ -8,24 +8,21 @@ export const connection = new IORedis(process.env.REDIS_URL ?? "redis://localhos
 
 // ── Job types ─────────────────────────────────────────────────────────────────
 
-export type PipelineJobType = "full" | "story" | "script" | "critic" | "media" | "inject-arc" | "inject-beats" | "inject-voices" | "save-manual" | "browser-image-gen";
+export type PipelineJobType =
+  | "full" | "story" | "script" | "critic" | "media"
+  | "inject-arc" | "inject-beats" | "inject-voices" | "save-manual"
+  | "browser-image-gen";
 
 export interface PipelineJobData {
   type: PipelineJobType;
   brief: Brief;
-  // Pre-computed arc from external source (e.g. ChatGPT) — used by inject-arc / inject-beats
   arc?: Arc;
-  // Pre-computed beat sheets from external source — used by inject-beats / inject-voices
   beatSheets?: BeatSheet[];
-  // Pre-computed voice profiles from external source — used by inject-voices / save-manual
   voiceProfiles?: CharVoiceProfile[];
-  // Pre-computed scripts from external source — used by save-manual
   scripts?: EpisodeScript[];
-  // For stages that need upstream output passed in directly (not re-run from scratch)
   bibleId?: string;
   scriptPackageId?: string;
   criticReportId?: string;
-  // For browser-image-gen
   projectId?: string;
   episodes?: number[];
   tasks?: { ep: number; beat: number }[];
@@ -35,21 +32,91 @@ export interface PipelineJobData {
 export interface PipelineJobResult {
   type: PipelineJobType;
   status: "success" | "failed";
-  outputId?: string;    // DB record ID of persisted output
-  manifestUrl?: string; // R2 manifest URL (media stage)
+  outputId?: string;
+  manifestUrl?: string;
   error?: string;
+}
+
+// ── Media job types ───────────────────────────────────────────────────────────
+
+export interface MediaImageJobData {
+  projectId: string;
+  clipId: string;
+  model: "seedream-4-0" | "seededit-3-0-i2i";
+  prompt: string;
+  referenceImageUrl?: string;
+  size?: "1K" | "2K" | "adaptive";
+}
+
+export interface MediaImageJobResult {
+  clipId: string;
+  imageUrl: string;
+  costUsd: number;
+}
+
+export interface MediaVideoJobData {
+  projectId: string;
+  clipId: string;
+  imageUrl: string;
+  textPrompt: string;
+  durationSec: number;
+  cameraFixed?: boolean;
+}
+
+export interface MediaVideoJobResult {
+  clipId: string;
+  videoUrl: string;
+  durationMs: number;
+  costUsd: number;
+}
+
+export interface MediaAudioJobData {
+  projectId: string;
+  episodeNum: number;
+  voiceId: string;
+  text: string;
+  characterId: string;
+}
+
+export interface MediaAudioJobResult {
+  episodeNum: number;
+  characterId: string;
+  audioUrl: string;
+  durationMs: number;
+  costUsd: number;
 }
 
 // ── Queues ────────────────────────────────────────────────────────────────────
 
+const DEFAULT_OPTS = {
+  attempts: 3,
+  backoff: { type: "exponential" as const, delay: 5000 },
+  removeOnComplete: { count: 100 },
+  removeOnFail: { count: 200 },
+};
+
 export const pipelineQueue = new Queue<PipelineJobData, PipelineJobResult>(
   "pipeline",
+  { connection, defaultJobOptions: { ...DEFAULT_OPTS, attempts: 1 } },
+);
+
+export const mediaImageQueue = new Queue<MediaImageJobData, MediaImageJobResult>(
+  "media-image",
+  { connection, defaultJobOptions: DEFAULT_OPTS },
+);
+
+export const mediaVideoQueue = new Queue<MediaVideoJobData, MediaVideoJobResult>(
+  "media-video",
   {
     connection,
     defaultJobOptions: {
-      attempts: 1,
-      removeOnComplete: { count: 100 },
-      removeOnFail: { count: 200 },
+      ...DEFAULT_OPTS,
+      attempts: 1, // video gen expensive — don't auto-retry
     },
   },
+);
+
+export const mediaAudioQueue = new Queue<MediaAudioJobData, MediaAudioJobResult>(
+  "media-audio",
+  { connection, defaultJobOptions: DEFAULT_OPTS },
 );

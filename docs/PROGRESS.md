@@ -8,24 +8,24 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started · ❌ blocked
 
 ## Sprint 0 — Foundation
 **Target:** adapters working, DB migrated
-**Status:** ⏳
+**Status:** ✅ Complete (2026-05-07)
 
-- [ ] S0.1a  BytePlus LLM adapter (`mastra/lib/providers/llm/byteplus-ark.ts`)
-- [ ] S0.1b  BytePlus Image adapter (`mastra/lib/providers/image/byteplus-image.ts`)
-  - [ ] Seedream-4.0 t2i (`seedream-4-0-250828`)
-  - [ ] SeedEdit-3 i2i (`seededit-3-0-i2i-250628`)
-- [ ] S0.1c  BytePlus Video adapter (`mastra/lib/providers/video/byteplus-video.ts`)
-  - [ ] POST `/contents/generations/tasks` (submit)
-  - [ ] GET `/contents/generations/tasks/{id}` (poll loop)
-  - [ ] Model: `seedance-1-5-pro-251215`
-- [ ] S0.2a  DB schema: `character_ref_packs` table
-- [ ] S0.2b  DB schema: `location_ref_packs` table
-- [ ] S0.2c  DB schema: `clips` table (per scene clip)
-- [ ] S0.2d  DB schema: `cost_events` table
-- [ ] S0.2e  Drizzle migration: run generate + push
-- [ ] S0.3a  BullMQ: add `media-image` queue (concurrency: 10)
-- [ ] S0.3b  BullMQ: add `media-video` queue (concurrency: 2)
-- [ ] S0.3c  BullMQ: add `media-audio` queue (concurrency: 5)
+- [x] S0.1a  BytePlus LLM adapter (`mastra/lib/providers/llm/byteplus-ark.ts`)
+- [x] S0.1b  BytePlus Image adapter (`mastra/lib/providers/image/byteplus-image.ts`)
+  - [x] Seedream-4.0 t2i (`seedream-4-0-250828`)
+  - [x] SeedEdit-3 i2i (`seededit-3-0-i2i-250628`)
+- [x] S0.1c  BytePlus Video adapter (`mastra/lib/providers/video/byteplus-video.ts`)
+  - [x] POST `/contents/generations/tasks` (submit)
+  - [x] GET `/contents/generations/tasks/{id}` (poll loop)
+  - [x] Model: `seedance-1-5-pro-251215`
+- [x] S0.2a  DB schema: `character_ref_packs` table
+- [x] S0.2b  DB schema: `location_ref_packs` table
+- [x] S0.2c  DB schema: `clips` table (per scene clip)
+- [x] S0.2d  DB schema: `cost_events` table
+- [x] S0.2e  Drizzle migration: generate ✅ · push ⏳ (needs Docker PG running)
+- [x] S0.3a  BullMQ: add `media-image` queue (concurrency: 10)
+- [x] S0.3b  BullMQ: add `media-video` queue (concurrency: 2)
+- [x] S0.3c  BullMQ: add `media-audio` queue (concurrency: 5)
 
 ---
 

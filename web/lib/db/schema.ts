@@ -1,23 +1,150 @@
-import { pgTable, uuid, timestamp, text, jsonb } from "drizzle-orm/pg-core";
+import {
+  pgTable, uuid, timestamp, text, jsonb,
+  integer, numeric, boolean, index,
+} from "drizzle-orm/pg-core";
+
+// ── Core ─────────────────────────────────────────────────────────────────────
 
 export const projects = pgTable("projects", {
-  id: uuid("id").primaryKey().defaultRandom(),
+  id:        uuid("id").primaryKey().defaultRandom(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-  status: text("status").notNull().default("draft"),
-  jobId: text("job_id"),
-  brief: jsonb("brief").notNull(),
-  prompts: jsonb("prompts"),
-  arc: jsonb("arc"),
-  characterSheets: jsonb("character_sheets"),
-  beatSheets: jsonb("beat_sheets"),
-  voiceProfiles: jsonb("voice_profiles"),
-  scripts: jsonb("scripts"),
-  imageAssets: jsonb("image_assets"),
-  characterRefs: jsonb("character_refs"),
-  videoAssets: jsonb("video_assets"),
-  audioAssets: jsonb("audio_assets"),
+  status:    text("status").notNull().default("draft"),
+  jobId:     text("job_id"),
+  brief:     jsonb("brief").notNull(),
+  prompts:   jsonb("prompts"),
+  // Legacy JSONB blobs — kept for backward compat, normalized tables are source of truth
+  arc:              jsonb("arc"),
+  characterSheets:  jsonb("character_sheets"),
+  beatSheets:       jsonb("beat_sheets"),
+  voiceProfiles:    jsonb("voice_profiles"),
+  scripts:          jsonb("scripts"),
+  imageAssets:      jsonb("image_assets"),
+  characterRefs:    jsonb("character_refs"),
+  videoAssets:      jsonb("video_assets"),
+  audioAssets:      jsonb("audio_assets"),
 });
 
-export type Project = typeof projects.$inferSelect;
+export type Project    = typeof projects.$inferSelect;
 export type NewProject = typeof projects.$inferInsert;
+
+// ── Character Reference Packs ─────────────────────────────────────────────────
+
+export const characterRefPacks = pgTable("character_ref_packs", {
+  id:          uuid("id").primaryKey().defaultRandom(),
+  projectId:   uuid("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  characterId: text("character_id").notNull(),
+  version:     integer("version").notNull().default(1),
+
+  // Visual locks
+  portraitUrl:        text("portrait_url"),
+  portraitHash:       text("portrait_hash"),
+  referenceGridUrl:   text("reference_grid_url"),
+  referenceGridHash:  text("reference_grid_hash"),
+
+  // Prompt locks
+  appearancePrompt:   text("appearance_prompt").notNull().default(""),
+  voiceProfile:       jsonb("voice_profile"),
+  personalityTags:    jsonb("personality_tags"),
+
+  approved:  boolean("approved").notNull().default(false),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_char_ref_project").on(t.projectId),
+]);
+
+export type CharacterRefPack    = typeof characterRefPacks.$inferSelect;
+export type NewCharacterRefPack = typeof characterRefPacks.$inferInsert;
+
+// ── Location Reference Packs ──────────────────────────────────────────────────
+
+export const locationRefPacks = pgTable("location_ref_packs", {
+  id:         uuid("id").primaryKey().defaultRandom(),
+  projectId:  uuid("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  locationId: text("location_id").notNull(),
+  version:    integer("version").notNull().default(1),
+
+  referenceUrl:      text("reference_url"),
+  referenceHash:     text("reference_hash"),
+  appearancePrompt:  text("appearance_prompt").notNull().default(""),
+  lightingProfile:   text("lighting_profile"),
+  colorGrade:        text("color_grade"),
+  contextImages:     jsonb("context_images"),
+
+  approved:  boolean("approved").notNull().default(false),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_loc_ref_project").on(t.projectId),
+]);
+
+export type LocationRefPack    = typeof locationRefPacks.$inferSelect;
+export type NewLocationRefPack = typeof locationRefPacks.$inferInsert;
+
+// ── Clips ─────────────────────────────────────────────────────────────────────
+
+export const clips = pgTable("clips", {
+  id:          uuid("id").primaryKey().defaultRandom(),
+  projectId:   uuid("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  episodeNum:  integer("episode_num").notNull(),
+  clipIndex:   integer("clip_index").notNull(), // 0-based order within episode
+  beatLabel:   text("beat_label"), // e.g. "HOOK", "SETUP-A", "PEAK"
+
+  startSec:    numeric("start_sec").notNull(),
+  endSec:      numeric("end_sec").notNull(),
+  durationSec: numeric("duration_sec").notNull(),
+
+  shotType:       text("shot_type"),     // close-up | medium | wide
+  cameraMovement: text("camera_movement"),
+  transitionType: text("transition_type"),
+  costumeLock:    text("costume_lock"),
+  scenePrompt:    text("scene_prompt"),  // cinematic prompt from sceneDesigner agent
+  actionScore:    numeric("action_score"),
+
+  // Asset URLs (populated as pipeline progresses)
+  imageUrl:      text("image_url"),
+  imageHash:     text("image_hash"),
+  videoUrl:      text("video_url"),
+  videoHash:     text("video_hash"),
+
+  status: text("status").notNull().default("pending"),
+  // pending | image_gen | image_done | video_gen | video_done | failed
+
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_clips_project_ep").on(t.projectId, t.episodeNum),
+]);
+
+export type Clip    = typeof clips.$inferSelect;
+export type NewClip = typeof clips.$inferInsert;
+
+// ── Cost Events ───────────────────────────────────────────────────────────────
+
+export const costEvents = pgTable("cost_events", {
+  id:        uuid("id").primaryKey().defaultRandom(),
+  projectId: uuid("project_id").references(() => projects.id),
+  jobId:     text("job_id"),
+
+  stage:     text("stage").notNull(),     // story | script | critic | image | video | voice
+  operation: text("operation").notNull(), // generate | upscale | cache_hit | retry
+  provider:  text("provider").notNull(),  // byteplus-ark | elevenlabs | etc
+  model:     text("model").notNull(),
+
+  costUsd:      numeric("cost_usd", { precision: 10, scale: 6 }).notNull(),
+  inputTokens:  integer("input_tokens"),
+  outputTokens: integer("output_tokens"),
+  durationMs:   integer("duration_ms"),
+
+  cacheHit:        boolean("cache_hit").notNull().default(false),
+  idempotencyKey:  text("idempotency_key").unique(),
+  metadata:        jsonb("metadata"),
+
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_cost_project").on(t.projectId),
+  index("idx_cost_stage").on(t.stage),
+  index("idx_cost_created").on(t.createdAt),
+]);
+
+export type CostEvent    = typeof costEvents.$inferSelect;
+export type NewCostEvent = typeof costEvents.$inferInsert;
