@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.600.0",
+    "@snapdrama/db": "*",
     "@snapdrama/mastra-pipeline": "*",
     "bullmq": "^5.0.0",
     "drizzle-orm": "^0.44.2",

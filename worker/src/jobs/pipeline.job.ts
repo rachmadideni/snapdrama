@@ -210,7 +210,14 @@ export async function processPipelineJob(
       await job.updateProgress(60);
 
       // Load CharRefPacks so image gen can use portrait i2i
-      const charRefPacks = await loadCharacterRefPacks(projectId);
+      const charRefPackRows = await loadCharacterRefPacks(projectId);
+      const charRefPacks = charRefPackRows.map((p) => ({
+        characterId:       p.characterId,
+        portraitUrl:       p.portraitUrl,
+        referenceGridUrl:  p.referenceGridUrl,
+        referenceFrameUrls: p.referenceFrameUrls as Record<string, string> | null,
+        appearancePrompt:  p.appearancePrompt,
+      }));
       // Load existing clip images — image gen will skip clips that already have imageUrl
       const existingImages = await loadClipImages(projectId);
       const media = await runMediaAgents(report, projectId, charRefPacks, existingImages);

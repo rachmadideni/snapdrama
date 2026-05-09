@@ -2,6 +2,7 @@
   "name": "snapdrama",
   "private": true,
   "workspaces": [
+    "packages/db",
     "web",
     "mastra",
     "worker"

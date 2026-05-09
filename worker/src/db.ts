@@ -1,64 +1,16 @@
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
-import { pgTable, uuid, timestamp, text, jsonb, integer, boolean } from "drizzle-orm/pg-core";
+import {
+  createDb,
+  projects, characterRefPacks, modelConfigs, clips,
+} from "@snapdrama/db";
 import { eq, sql } from "drizzle-orm";
+import postgres from "postgres";
 
-const client = postgres(
-  process.env.DATABASE_URL ?? "postgresql://snapdrama:snapdrama@localhost:5433/snapdrama",
-);
+const DB_URL = process.env.DATABASE_URL ?? "postgresql://snapdrama:snapdrama@localhost:5433/snapdrama";
 
-// Minimal schema — mirror of web/lib/db/schema.ts projects table
-export const projects = pgTable("projects", {
-  id:        uuid("id").primaryKey(),
-  status:    text("status").notNull().default("draft"),
-  updatedAt: timestamp("updated_at").defaultNow().notNull(),
-  title:     text("title"),
-  theme:     text("theme"),
-  hook:      text("hook"),
-  twist:     text("twist"),
-  arc:            jsonb("arc"),
-  beatSheets:     jsonb("beat_sheets"),
-  voiceProfiles:  jsonb("voice_profiles"),
-  scripts:        jsonb("scripts"),
-  imageAssets:    jsonb("image_assets"),
-  videoAssets:    jsonb("video_assets"),
-  audioAssets:    jsonb("audio_assets"),
-  // Store criticReport in character_sheets column (available JSONB slot)
-  characterSheets: jsonb("character_sheets"),
-});
+export const client = postgres(DB_URL);
+export const db = createDb(DB_URL);
 
-export const characterRefPacks = pgTable("character_ref_packs", {
-  id:                  uuid("id").primaryKey(),
-  projectId:           uuid("project_id").notNull(),
-  characterId:         text("character_id").notNull(),
-  version:             integer("version").notNull(),
-  referenceImageUrl:   text("reference_image_url"),
-  referenceImageHash:  text("reference_image_hash"),
-  portraitUrl:         text("portrait_url"),
-  portraitHash:        text("portrait_hash"),
-  referenceGridUrl:    text("reference_grid_url"),
-  referenceGridHash:   text("reference_grid_hash"),
-  referenceFrameUrls:  jsonb("reference_frame_urls"),
-  appearancePrompt:    text("appearance_prompt").notNull(),
-  approved:            boolean("approved").notNull(),
-});
-
-export const modelConfigs = pgTable("model_configs", {
-  key:      text("key").primaryKey(),
-  value:    text("value").notNull(),
-  category: text("category").notNull(),
-});
-
-export const clips = pgTable("clips", {
-  id:         uuid("id").primaryKey(),
-  projectId:  uuid("project_id").notNull(),
-  episodeNum: integer("episode_num").notNull(),
-  clipIndex:  integer("clip_index").notNull(),
-  imageUrl:   text("image_url"),
-  videoUrl:   text("video_url"),
-});
-
-export const db = drizzle(client, { schema: { projects, characterRefPacks, modelConfigs, clips } });
+export { projects, characterRefPacks, modelConfigs, clips };
 
 export async function saveClipImages(
   projectId: string,
@@ -129,8 +81,6 @@ export async function saveProjectStage(
   );
 }
 
-// Auto-create characterRefPack records from arc.characters after story stage.
-// Uses INSERT ... ON CONFLICT DO NOTHING — safe to call multiple times.
 export async function upsertClips(
   projectId: string,
   clips: Array<{
@@ -184,7 +134,6 @@ export async function upsertCharacterRefPacks(
     if (char.traits?.length) promptParts.push(char.traits.join(", "));
     const appearancePrompt = promptParts.join(", ");
 
-    // Skip if record already exists (no unique constraint, use explicit check)
     const existing = await client.unsafe(
       `SELECT id FROM character_ref_packs WHERE project_id = $1 AND character_id = $2 LIMIT 1`,
       [projectId, characterId] as string[],
