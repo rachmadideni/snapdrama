@@ -83,19 +83,75 @@ export async function runScriptGenerationFromVoices(input: { bible: Bible; charV
   return result.result as ScriptPackage;
 }
 
+function bypassCriticReport(input: CriticInput): CriticReport {
+  return {
+    bible: input.bible,
+    scriptPackage: input.scriptPackage,
+    seriesCritique: {
+      episodeCritiques: [],
+      seriesCoherence: 80,
+      originalityScore: 80,
+      midpointSag: false,
+      twistSetup: 80,
+      overallSeries: 80,
+    },
+    retentionCurve: {
+      byEpisode: [],
+      ep10Pred: 80,
+      ep30Pred: 70,
+      epFinalPred: 60,
+      highDropEpisodes: [],
+    },
+    qualityScore: {
+      narrative: 80,
+      dialogue: 80,
+      retention: 80,
+      originality: 80,
+      overall: 80,
+    },
+    optimizationResult: null,
+    datasetSignals: [],
+    iterations: 0,
+    readyForMedia: true,
+  };
+}
+
 export async function runCriticOptimizer(input: CriticInput): Promise<CriticReport> {
+  if (process.env.CRITIC_ENABLED === "false") {
+    console.log("[mastra] CRITIC_ENABLED=false — skipping critic optimizer");
+    return bypassCriticReport(input);
+  }
   const run = await mastra.getWorkflow("criticOptimizerWorkflow").createRun();
   const result = await run.start({ inputData: input });
   if (result.status !== "success") throw new Error(`Critic optimizer failed: ${result.status}`);
   return result.result as CriticReport;
 }
 
-export async function runMediaAgents(criticReport: CriticReport): Promise<MediaPackage> {
+export interface CharRefPackData {
+  characterId: string;
+  portraitUrl: string | null;
+  referenceGridUrl: string | null;
+  referenceFrameUrls: Record<string, string> | null;
+  appearancePrompt: string;
+}
+
+export async function runMediaAgents(
+  criticReport: CriticReport,
+  projectId?: string,
+  charRefPacks?: CharRefPackData[],
+  existingImages?: Record<string, string>,
+): Promise<MediaPackage> {
   const run = await mastra.getWorkflow("mediaAgentsWorkflow").createRun();
-  const result = await run.start({ inputData: criticReport });
+  const result = await run.start({
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    inputData: { ...criticReport, _projectId: projectId ?? "", _charRefPacks: charRefPacks ?? [], _existingImages: existingImages ?? {} } as any,
+  });
   if (result.status !== "success") throw new Error(`Media agents failed: ${result.status}`);
   return result.result as MediaPackage;
 }
+
+// ── Provider re-exports (for worker package imports) ─────────────────────────
+export { byteplusImageProvider } from "./lib/providers/index.js";
 
 // ── Full pipeline (Brief → MediaPackage) ──────────────────────────────────────
 

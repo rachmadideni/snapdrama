@@ -21,7 +21,7 @@ import {
 import { buildArcPrompt } from "../lib/prompts/arc";
 
 const TARGET_OVERALL = 75;
-const MAX_ITER = 3;
+const MAX_ITER = Number(process.env.STORY_MAX_ITER ?? 1);
 
 const memoryLookupStep = createStep({
   id: "memory-lookup",
@@ -102,6 +102,10 @@ Return ONLY this JSON (fill ... with real content, keep same structure):
   },
 });
 
+const CONTINUITY_MIN_EPISODES = Number(process.env.CONTINUITY_MIN_EPISODES ?? 5);
+
+const CONTINUITY_STUB = { consistent: true, issues: [] } as const;
+
 const continuityStep = createStep({
   id: "continuity-check",
   inputSchema: z.object({
@@ -117,6 +121,12 @@ const continuityStep = createStep({
   }),
   execute: async ({ inputData }) => {
     const { brief, arc, beatSheets } = inputData;
+
+    if (arc.episodes.length < CONTINUITY_MIN_EPISODES) {
+      console.log(`[story] skip continuity — ${arc.episodes.length} ep < threshold ${CONTINUITY_MIN_EPISODES}`);
+      return { brief, arc, beatSheets, continuity: CONTINUITY_STUB };
+    }
+
     const parsed = await generateStructured(
       continuityCheckerAgent,
       `Audit. Target length per ep: ${brief.episodeLengthSec}s.

@@ -281,13 +281,55 @@ Steps parallelized: video + voice + subtitle → concurrent
 ### Phase 1 — CharRefPack Automation (Week 1-2)
 
 ```
-1.1  DB schema: character_ref_packs + location_ref_packs tables
-1.2  Pixazo adapter: generatePortrait(appearancePrompt) → image URL
-1.3  Grid gen: Gemini multishot prompt wrapper → 3×3 grid → extract 9 frames
-1.4  Face embedding: face-api.js similarity check between grid frames
-1.5  CharRefPack workflow: bible.characters → auto-gen all packs
-1.6  Screen C (CharRefPack Review UI) — operator approval gate
+1.1  DB schema: character_ref_packs + location_ref_packs tables   ✅ done (Sprint 0)
+1.2  Portrait gen: Seedream-4 t2i from appearancePrompt           🔄 S1.1a
+     Worker job type "portrait-gen":
+       loadCharacterRefPacks(projectId)
+       → byteplusImageProvider.generateImage({ model: "seedream-4-0", size: "2K" })
+       → download temp URL → upload R2 projects/{pid}/chars/{cid}/portrait_v{v}.jpg
+       → savePortraitUrl() + insertCostEvent()
+1.3  Grid gen: SeedEdit-3 i2i multishot (9 angles)                ⏳ S1.2a
+1.4  Face embedding: similarity check between grid frames          ⏳ S1.2b
+1.5  CharRefPack workflow: bible.characters → auto-gen all packs   ⏳ S1.3a
+1.6  Screen C — CharRefPack Review UI (operator approval gate)     ⏳ S1.4a
 ```
+
+#### Screen C — UI Implementation Plan (S1.4a)
+
+**API routes** (`web/app/api/projects/[id]/`):
+- `GET character-refs/route.ts` — SELECT * FROM character_ref_packs WHERE project_id = id
+- `POST portrait-gen/route.ts` — enqueue `{ type: "portrait-gen", projectId: id, brief }`, return `{ jobId }`
+- `GET jobs/[jobId]/status/route.ts` — BullMQ job.progress poll (already exists or reuse pipeline status route)
+
+**Component tree** (`web/app/studio/production/[projectId]/refs/`):
+```
+page.tsx                           ← Server Component: fetch characterRefs
+  CharRefPanel.tsx                 ← "Generate All" button + progress bar
+    CharacterRefCard.tsx           ← per-character: portrait img/placeholder + prompts
+      PortraitImage.tsx            ← Next.js Image with 2K aspect, fallback placeholder
+      ApproveButton.tsx            ← PATCH approved=true
+      RegenButton.tsx              ← POST portrait-gen for single char
+    PortraitProgressBar.tsx        ← client component, polls job status 0–100%
+```
+
+**Card states:**
+- No portrait → placeholder box + "Generate" button
+- Generating → spinner overlay on placeholder, progress %
+- Done, not approved → portrait shown, [Approve] [Regen] buttons
+- Approved → portrait shown, green ✓ badge, [Regen] disabled (lock)
+
+**"Generate All" flow:**
+1. POST `/api/projects/[id]/portrait-gen` → jobId
+2. `PortraitProgressBar` polls `/api/jobs/[jobId]/status` every 3s
+3. On 100% → `router.refresh()` (Server Component re-fetches updated portraitUrls)
+
+**File paths:**
+- `web/app/studio/production/[projectId]/refs/page.tsx`
+- `web/components/studio/char-ref-panel.tsx`
+- `web/components/studio/character-ref-card.tsx`
+- `web/components/studio/portrait-progress-bar.tsx`
+- `web/app/api/projects/[id]/character-refs/route.ts`
+- `web/app/api/projects/[id]/portrait-gen/route.ts`
 
 ### Phase 2 — Scene Design Agent → Storyboard Gate → Image Gen (Week 2-3)
 
@@ -327,6 +369,48 @@ Steps parallelized: video + voice + subtitle → concurrent
 4.2  Metrics polling cron (hourly for 24h, daily after)
 4.3  Signal extraction → pgvector (winning hooks, tropes)
 4.4  RAG lookup in hookSpecialist + dialogueWriter agents
+```
+
+### Phase LC — Language & Cultural Localization (cross-cutting, any phase)
+
+**Principle:** `brief.language` is a first-class citizen injected into EVERY agent prompt
+as explicit behavioral instruction, not just metadata.
+
+```
+LC.1  Language context block injected to arcGeneratorAgent + beatPlannerAgent:
+      "Language: [EN/ID]
+       → Character names MUST be culturally appropriate for [language]
+       → ALL locations MUST be in [region]
+       → Cultural hooks: [genre]-specific execution per [language]"
+
+      language="id" execution map:
+      - Names: Rina, Dewi, Arif, Budi, Sinta, Rendra
+      - Locations: Jakarta CBD, Bali resort, Jogja traditional, Surabaya port
+      - Hooks: class mobility, boss/maid, corrupt elite, family honor
+      - Tone: sinetron-drama — emotional confrontation, public humiliation beats
+
+      language="en" execution map:
+      - Names: Emma, James, Sofia, Ryan, Claire, Marcus
+      - Locations: Manhattan, Beverly Hills, London, Singapore
+      - Hooks: corporate betrayal, inheritance, secret identity, revenge career
+
+LC.2  dialogueWriterAgent: ALL dialogue enforced in brief.language
+      + optional dialogueStyle: "pure" | "code-switching"
+      code-switching example (id): "Seriously, Ren? Lo pikir gue nggak tau?"
+
+LC.3  Cultural genre variant: genre + language → execution template
+      "revenge" + "id" → boss/maid class-gap, social status reversal
+      "revenge" + "en" → corporate thriller, boardroom power play
+
+LC.4  Location specificity per language+genre injected as setting palette:
+      "id" + "romance" → rooftop Jakarta CBD, luxe villa Ubud, Seminyak beach club
+      "id" + "revenge" → corporate tower Sudirman, traditional Javanese household
+
+LC.5  Auto-detect logline language → auto-suggest brief.language in UI
+
+LC.6  subtitleLanguage field (separate from language):
+      dialogue="id", subtitle="en" → international export
+      Both stored in clips.srtContent variants
 ```
 
 ---

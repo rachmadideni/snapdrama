@@ -78,7 +78,7 @@ const dialogueWriteParallelStep = createStep({
   id: "dialogue-write-parallel",
   inputSchema: z.object({
     bible: BibleSchema,
-    hits: z.array(DialogueMemoryHitSchema),
+    hits: z.array(DialogueMemoryHitSchema).optional().default([]),
     charVoiceProfiles: z.array(CharVoiceProfileSchema),
     previousScripts: z.array(EpisodeScriptSchema).optional(),
     previousBatchScore: ScriptBatchScoreSchema.optional(),
@@ -276,13 +276,14 @@ const scriptLoopBody = createWorkflow({
   id: "script-loop-body",
   inputSchema: z.object({
     bible: BibleSchema,
-    hits: z.array(DialogueMemoryHitSchema),
+    hits: z.array(DialogueMemoryHitSchema).optional().default([]),
     charVoiceProfiles: z.array(CharVoiceProfileSchema),
     previousScripts: z.array(EpisodeScriptSchema).optional(),
     previousBatchScore: ScriptBatchScoreSchema.optional(),
   }),
   outputSchema: z.object({
     bible: BibleSchema,
+    hits: z.array(DialogueMemoryHitSchema).optional().default([]),
     charVoiceProfiles: z.array(CharVoiceProfileSchema),
     scripts: z.array(EpisodeScriptSchema),
     batchScore: ScriptBatchScoreSchema,

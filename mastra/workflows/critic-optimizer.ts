@@ -179,25 +179,51 @@ ${JSON.stringify(
         arcOptimizerAgent,
         arcPrompt,
         z.array(z.object({
-          episodeIndex: z.number().int(),
-          field: z.string(),
-          originalValue: z.string(),
-          patchedValue: z.string(),
-          reason: z.string(),
-        })),
+          episodeIndex:   z.coerce.number().int().optional().default(1),
+          field:          z.string().optional(),
+          patchType:      z.string().optional(),
+          originalValue:  z.string().optional(),
+          originalSynopsis: z.string().optional(),
+          patchedValue:   z.string().optional(),
+          modifiedSynopsis: z.string().optional(),
+          changes:        z.record(z.string()).optional(),
+          reason:         z.string().optional(),
+          suggestedFix:   z.string().optional(),
+        }).transform((v) => ({
+          episodeIndex:  v.episodeIndex,
+          field:         v.field ?? v.patchType ?? "narrative",
+          originalValue: v.originalValue ?? v.originalSynopsis ?? Object.values(v.changes ?? {})[0] ?? "",
+          patchedValue:  v.patchedValue ?? v.modifiedSynopsis ?? Object.values(v.changes ?? {})[1] ?? Object.values(v.changes ?? {})[0] ?? "",
+          reason:        v.reason ?? v.suggestedFix ?? "",
+        }))),
       ),
       generateStructured(
         dialogueOptimizerAgent,
         dialoguePrompt,
         z.array(z.object({
-          episodeIndex: z.number().int(),
-          beatKind: z.enum(["HOOK", "SETUP", "RISE", "TURN", "PEAK", "CLIFF"]),
-          lineIndex: z.number().int(),
-          originalText: z.string(),
-          patchedText: z.string(),
-          patchedEmotionTag: z.string().optional(),
-          reason: z.string(),
-        })),
+          episodeIndex:      z.coerce.number().int().optional().default(1),
+          beatKind:          z.enum(["HOOK", "SETUP", "RISE", "TURN", "PEAK", "CLIFF"]).optional().default("HOOK"),
+          beatIndex:         z.coerce.number().int().optional(),
+          lineIndex:         z.coerce.number().int().optional().default(0),
+          beatStartSec:      z.coerce.number().optional(),  // alias
+          originalText:      z.string().optional().default(""),
+          originalLine:      z.string().optional(),         // alias
+          originalLineText:  z.string().optional(),         // alias
+          patchedText:       z.string().optional().default(""),
+          patchedLine:       z.string().optional(),         // alias
+          patchedLineText:   z.string().optional(),         // alias
+          patchedEmotionTag: z.string().nullish(),          // null-safe
+          reason:            z.string().optional(),
+          patchReason:       z.string().optional(),         // alias
+        }).transform((v) => ({
+          episodeIndex:      v.episodeIndex,
+          beatKind:          v.beatKind,
+          lineIndex:         v.lineIndex,
+          originalText:      v.originalText ?? v.originalLine ?? v.originalLineText ?? "",
+          patchedText:       v.patchedText ?? v.patchedLine ?? v.patchedLineText ?? "",
+          patchedEmotionTag: v.patchedEmotionTag ?? undefined,
+          reason:            v.reason ?? v.patchReason ?? "",
+        }))),
       ),
     ]);
 

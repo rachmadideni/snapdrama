@@ -15,10 +15,11 @@ export interface GenerateTextResult {
 export interface GenerateImageRequest {
   model: "seedream-4-0" | "seededit-3-0-i2i";
   prompt: string;
-  referenceImageUrl?: string; // required for seededit i2i
+  referenceImageUrl?: string;   // single reference (SeedEdit i2i or legacy)
+  referenceImageUrls?: string[]; // multi-image reference (Seedream i2i — array format)
   size?: "1K" | "2K" | "adaptive";
   seed?: number;
-  guidanceScale?: number;
+  guidanceScale?: number;       // SeedEdit only
 }
 
 export interface GenerateImageResult {

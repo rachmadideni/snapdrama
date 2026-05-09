@@ -4,7 +4,10 @@ import type { Brief } from "@snapdrama/mastra-pipeline";
 
 export type PipelineJobType =
   | "full" | "story" | "script" | "critic" | "media"
-  | "inject-arc" | "inject-beats" | "inject-voices" | "save-manual";
+  | "inject-arc" | "inject-beats" | "inject-voices" | "save-manual"
+  | "browser-image-gen"
+  | "portrait-gen"
+  | "grid-gen";
 
 export interface PipelineJobData {
   type: PipelineJobType;

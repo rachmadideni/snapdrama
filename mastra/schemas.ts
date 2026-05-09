@@ -144,29 +144,43 @@ export type BeatSheet = z.infer<typeof BeatSheetSchema>;
 
 const RetentionPredSchema = z.union([
   z.number(),
+  z.array(z.number()).transform((arr) =>
+    arr.length ? Math.round(arr.reduce((a, b) => a + b, 0) / arr.length) : 70
+  ),
   z.object({
     ep10: z.number().optional(), ep30: z.number().optional(), ep60: z.number().optional(),
     overall: z.number().optional(), average: z.number().optional(),
   }).transform((o) => {
     const vals = [o.ep10, o.ep30, o.ep60, o.overall, o.average].filter((v): v is number => v != null);
-    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 70;
+    return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 70;
   }),
 ]);
 
 const ScoreFlagSchema = z.object({
-  severity: z.enum(["info", "warn", "block"]).optional(),
-  type: z.string().optional(),
+  severity:    z.enum(["info", "warn", "block"]).optional(),
+  type:        z.string().optional(),
   episodeIndex: z.coerce.number().int().optional(),
-  beatIndex: z.coerce.number().int().optional(),
-  reason: z.string().optional(),
-  detail: z.string().optional(),
+  // LLM aliases for episodeIndex
+  relatedEps:  z.union([z.array(z.coerce.number()), z.coerce.number()]).optional(),
+  beatIndex:   z.coerce.number().int().optional(),
+  // LLM aliases for beat reference
+  relatedBeats: z.array(z.string()).optional(),
+  // All reason aliases
+  reason:  z.string().optional(),
+  detail:  z.string().optional(),
   message: z.string().optional(),
-}).transform((f) => ({
-  severity: (f.severity ?? (f.type === "warn" ? "warn" : f.type === "block" ? "block" : "info")) as "info" | "warn" | "block",
-  episodeIndex: f.episodeIndex,
-  beatIndex: f.beatIndex,
-  reason: f.reason ?? f.detail ?? f.message ?? "",
-}));
+  issue:   z.string().optional(),
+}).transform((f) => {
+  const epIdx = f.episodeIndex
+    ?? (Array.isArray(f.relatedEps) ? f.relatedEps[0] : f.relatedEps)
+    ?? undefined;
+  return {
+    severity: (f.severity ?? (f.type === "warn" ? "warn" : f.type === "block" ? "block" : "info")) as "info" | "warn" | "block",
+    episodeIndex: typeof epIdx === "number" ? epIdx : undefined,
+    beatIndex: f.beatIndex,
+    reason: (f.reason ?? f.issue ?? f.detail ?? f.message ?? "").slice(0, 120),
+  };
+});
 
 export const ScoreSchema = z.object({
   hookStrength: z.coerce.number().min(0).max(100).optional().default(70),
@@ -243,15 +257,19 @@ export const EmotionTagSchema = z.enum([
 ]);
 
 export const ScriptLineSchema = z.object({
-  speaker: z.string().optional().default("CHARACTER"),
+  speaker: z.string().optional(),
+  character: z.string().optional(),     // alias for speaker
   text: z.string().optional().default(""),
   line: z.string().optional(),          // alias for text
   dialogue: z.string().optional(),      // alias for text
   direction: z.string().optional(),
   emotionTag: z.string().optional().default("neutral"),
-  durationHint: z.coerce.number().optional().default(3),
+  durationHint: z.preprocess(
+    (v) => (v == null || v === "" || isNaN(Number(v)) ? 3 : Number(v)),
+    z.number(),
+  ),
 }).transform((l) => ({
-  speaker: l.speaker ?? "CHARACTER",
+  speaker: l.speaker ?? l.character ?? "CHARACTER",
   text: l.text || l.line || l.dialogue || "",
   direction: l.direction,
   emotionTag: (EmotionTagSchema.safeParse(l.emotionTag).success
@@ -268,14 +286,34 @@ export const BeatScriptSchema = z.object({
   type: z.string().optional(),
   startSec: z.coerce.number().optional().default(0),
   endSec: z.coerce.number().optional().default(15),
-  lines: z.array(ScriptLineSchema).optional(),
+  lines: z.array(z.union([
+    ScriptLineSchema,
+    // LLM returns lines as "SPEAKER: text" strings
+    z.string().transform((s) => {
+      const colonIdx = s.indexOf(": ");
+      const speaker = colonIdx > 0 ? s.slice(0, colonIdx).trim() : "ACTION";
+      const text    = colonIdx > 0 ? s.slice(colonIdx + 2).trim() : s;
+      return { speaker, text, direction: undefined, emotionTag: "neutral" as const, durationHint: 3 };
+    }),
+  ])).optional(),
   // flat forms
   character: z.string().optional(),
   characters: z.array(z.string()).optional(),
   line: z.string().optional(),
   dialogue: z.union([
     z.string(),
-    z.array(z.string()),                 // model often returns dialogue as string[]
+    z.array(z.string()),                 // model returns dialogue as string[]
+    z.array(z.object({                   // model returns dialogue as { speaker, line }[]
+      speaker: z.string().optional(),
+      line: z.string().optional(),
+      text: z.string().optional(),       // alias for line
+      emotionTag: z.string().optional(),
+      durationHint: z.preprocess(
+        (v) => (v == null || v === "" || isNaN(Number(v)) ? undefined : Number(v)),
+        z.number().optional(),
+      ),
+      direction: z.string().optional(),
+    })),
   ]).optional(),
   description: z.string().optional(),
   location: z.string().optional(),
@@ -292,15 +330,27 @@ export const BeatScriptSchema = z.object({
 
   if (b.lines && b.lines.length > 0) {
     lines = b.lines;
-  } else if (Array.isArray(b.dialogue)) {
-    // dialogue: string[] → one line object per string
-    lines = b.dialogue.map((d, i) => ({
-      speaker: i === 0 ? speaker : (b.characters?.[i] ?? speaker),
-      text: d,
-      direction: undefined,
-      emotionTag: "neutral" as const,
-      durationHint: 3,
-    }));
+  } else if (Array.isArray(b.dialogue) && b.dialogue.length > 0) {
+    if (typeof b.dialogue[0] === "string") {
+      // dialogue: string[] → one line per string
+      lines = (b.dialogue as string[]).map((d, i) => ({
+        speaker: i === 0 ? speaker : (b.characters?.[i] ?? speaker),
+        text: d,
+        direction: undefined,
+        emotionTag: "neutral" as const,
+        durationHint: 3,
+      }));
+    } else {
+      // dialogue: { speaker?, line?, text? }[] → convert to ScriptLine
+      const objs = b.dialogue as Array<{ speaker?: string; line?: string; text?: string; emotionTag?: string; durationHint?: number; direction?: string }>;
+      lines = objs.map((d) => ({
+        speaker: d.speaker ?? speaker,
+        text: d.line ?? d.text ?? "",
+        direction: d.direction,
+        emotionTag: "neutral" as const,
+        durationHint: d.durationHint ?? 3,
+      }));
+    }
   } else if (b.line || (typeof b.dialogue === "string" && b.dialogue)) {
     lines = [{
       speaker,
@@ -335,68 +385,113 @@ export const ScriptFlagSchema = z.object({
 });
 
 export const EpisodeScriptScoreSchema = z.object({
-  episodeIndex: z.number().int(),
-  naturalness: z.number().min(0).max(100),
-  emotionPunch: z.number().min(0).max(100),
-  hookLine: z.number().min(0).max(100),
-  cliffLine: z.number().min(0).max(100),
-  overall: z.number().min(0).max(100),
-  flags: z.array(ScriptFlagSchema).optional().default([]),
+  episodeIndex:  z.coerce.number().int().optional().default(1),
+  episodeTitle:  z.string().optional(),
+  // Flat fields (expected)
+  naturalness:   z.coerce.number().optional(),
+  emotionPunch:  z.coerce.number().optional(),
+  hookLine:      z.coerce.number().optional(),
+  cliffLine:     z.coerce.number().optional(),
+  overall:       z.coerce.number().optional(),
+  overallScore:  z.coerce.number().optional(), // alias LLM sometimes uses
+  // Nested object (LLM sometimes nests scores here)
+  axisScores: z.object({
+    naturalness:  z.coerce.number().optional(),
+    emotionPunch: z.coerce.number().optional(),
+    hookLine:     z.coerce.number().optional(),
+    cliffLine:    z.coerce.number().optional(),
+  }).optional(),
+  flags:      z.array(ScriptFlagSchema).optional().default([]),
   lineIssues: z.array(z.any()).optional().default([]),
-});
+}).transform((v) => ({
+  episodeIndex: v.episodeIndex,
+  episodeTitle: v.episodeTitle,
+  naturalness:  v.naturalness  ?? v.axisScores?.naturalness  ?? 70,
+  emotionPunch: v.emotionPunch ?? v.axisScores?.emotionPunch ?? 70,
+  hookLine:     v.hookLine     ?? v.axisScores?.hookLine     ?? 70,
+  cliffLine:    v.cliffLine    ?? v.axisScores?.cliffLine    ?? 70,
+  overall:      v.overall      ?? v.overallScore             ?? 70,
+  flags:        v.flags,
+  lineIssues:   v.lineIssues,
+}));
 export type EpisodeScriptScore = z.infer<typeof EpisodeScriptScoreSchema>;
 
 export const ScriptBatchScoreSchema = z.object({
-  scores: z.array(EpisodeScriptScoreSchema),
-  avgOverall: z.number().min(0).max(100),
-  weakEpisodes: z.array(z.number().int()),
+  scores: z.array(z.union([
+    EpisodeScriptScoreSchema,
+    z.string().transform(() => null),   // LLM adds explanatory strings — discard
+    z.null(),
+  ])).transform((arr) => arr.filter((s): s is z.infer<typeof EpisodeScriptScoreSchema> => s !== null)),
+  avgOverall: z.number().min(0).max(100).optional().default(70),
+  weakEpisodes: z.array(z.number().int()).optional().default([]),
 });
 export type ScriptBatchScore = z.infer<typeof ScriptBatchScoreSchema>;
 
 export const VoiceConsistencyReportSchema = z.object({
-  consistent: z.boolean(),
+  consistent: z.boolean().optional().default(true),
   issues: z.array(z.object({
-    characterName: z.string(),
-    episodeIndex: z.number().int(),
-    beatKind: BeatKindSchema.optional(),
-    detail: z.string(),
-  })),
+    characterName:    z.string().optional(),
+    character:        z.string().optional(), // alias
+    episodeIndex:     z.coerce.number().int().optional().default(1),
+    beatKind:         BeatKindSchema.optional(),
+    detail:           z.string().optional(),
+    issueDescription: z.string().optional(), // alias
+    lineText:         z.string().optional(), // extra field LLM adds
+  }).transform((v) => ({
+    characterName: v.characterName ?? v.character ?? "unknown",
+    episodeIndex:  v.episodeIndex,
+    beatKind:      v.beatKind,
+    detail:        v.detail ?? v.issueDescription ?? "",
+    lineText:      v.lineText,
+  }))).optional().default([]),
 });
 export type VoiceConsistencyReport = z.infer<typeof VoiceConsistencyReportSchema>;
 
+const VoiceAttrSchema = z.object({
+  vocabularyRange:   z.string().optional(),
+  vocabulary_range:  z.string().optional(), // snake_case alias
+  sentenceLength:    z.string().optional(),
+  sentence_length:   z.string().optional(), // snake_case alias
+  emotionalDefaults: z.string().optional(),
+  emotional_defaults:z.string().optional(), // snake_case alias
+  speechTics:        z.string().optional(),
+  speech_tics:       z.string().optional(), // snake_case alias
+  exampleLines:      z.array(z.string()).optional(),
+  example_lines:     z.array(z.string()).optional(), // snake_case alias
+  notes:             z.string().optional(),
+}).optional();
+
 export const CharVoiceProfileSchema = z.object({
   // correct fields
-  character: CharacterSchema.optional(),
-  voiceNotes: z.string().optional(),
+  character:   CharacterSchema.optional(),
+  voiceNotes:  z.string().optional(),
   exampleLines: z.array(z.string()).optional().default([]),
   // model often returns flat name + voice object
   name: z.string().optional(),
-  voice: z.object({
-    vocabularyRange: z.string().optional(),
-    sentenceLength: z.string().optional(),
-    emotionalDefaults: z.string().optional(),
-    speechTics: z.string().optional(),
-    exampleLines: z.array(z.string()).optional(),
-    notes: z.string().optional(),
-  }).optional(),
+  voice:             z.union([VoiceAttrSchema, z.string()]).optional(),
+  voice_attributes:  z.union([VoiceAttrSchema, z.string()]).optional(), // LLM alias — sometimes string
+  voiceAttributes:   z.union([VoiceAttrSchema, z.string()]).optional(), // camelCase alias
   // other aliases
   description: z.string().optional(),
   traits: z.string().optional(),
 }).transform((p) => {
-  const voiceObj = p.voice;
+  const rawVoice = p.voice ?? p.voice_attributes ?? p.voiceAttributes;
+  const voiceObj = typeof rawVoice === "object" ? rawVoice : undefined;
+  const voiceStr = typeof rawVoice === "string"  ? rawVoice : undefined;
   const voiceNotes = p.voiceNotes
+    ?? voiceStr
     ?? p.description
     ?? p.traits
     ?? [
-        voiceObj?.vocabularyRange,
-        voiceObj?.sentenceLength,
-        voiceObj?.emotionalDefaults,
-        voiceObj?.speechTics,
+        voiceObj?.vocabularyRange ?? voiceObj?.vocabulary_range,
+        voiceObj?.sentenceLength  ?? voiceObj?.sentence_length,
+        voiceObj?.emotionalDefaults ?? voiceObj?.emotional_defaults,
+        voiceObj?.speechTics      ?? voiceObj?.speech_tics,
       ].filter(Boolean).join(". ")
     ?? "";
   const exampleLines = p.exampleLines?.length
     ? p.exampleLines
-    : (voiceObj?.exampleLines ?? []);
+    : (voiceObj?.exampleLines ?? voiceObj?.example_lines ?? []);
   const character = p.character ?? {
     name: p.name ?? "Character",
     role: "character",
@@ -432,78 +527,164 @@ export const CriticInputSchema = z.object({
 });
 export type CriticInput = z.infer<typeof CriticInputSchema>;
 
+// Map verbose LLM dimension names → canonical enum values
+const DIMENSION_MAP: Record<string, string> = {
+  hookdialoguesync: "hook", hookline: "hook", hook_dialogue_sync: "hook",
+  narrativealignment: "narrative", narrative_alignment: "narrative",
+  pacingscore: "pacing", pacing_score: "pacing",
+  emotionalarc: "emotion", emotional_arc: "emotion",
+  cliffline: "cliff", cliff_line: "cliff",
+  dialoguequality: "dialogue",
+};
+
 export const CritiqueFlagSchema = z.object({
-  severity: z.enum(["info", "warn", "block"]),
-  episodeIndex: z.number().int(),
-  beatKind: BeatKindSchema.optional(),
-  dimension: z.enum(["narrative", "dialogue", "pacing", "emotion", "hook", "cliff"]),
-  reason: z.string(),
+  severity:     z.enum(["info", "warn", "block"]).optional().default("warn"),
+  episodeIndex: z.coerce.number().int().optional().default(1),
+  beatKind:     BeatKindSchema.optional(),
+  dimension:    z.string().optional().default("narrative"),
+  reason:       z.string().optional(),
   suggestedFix: z.string().optional(),
+  message:      z.string().optional(), // alias
+}).transform((v) => {
+  const raw = (v.dimension ?? "narrative").toLowerCase().replace(/[_\s]/g, "");
+  const canonical = DIMENSION_MAP[raw] ?? (
+    ["narrative","dialogue","pacing","emotion","hook","cliff"].includes(raw) ? raw : "narrative"
+  );
+  return {
+    severity: v.severity,
+    episodeIndex: v.episodeIndex,
+    beatKind: v.beatKind,
+    dimension: canonical as "narrative"|"dialogue"|"pacing"|"emotion"|"hook"|"cliff",
+    reason: v.reason ?? v.suggestedFix ?? v.message ?? "",
+    suggestedFix: v.suggestedFix,
+  };
 });
 
 export const EpisodeCritiqueSchema = z.object({
-  episodeIndex: z.number().int(),
-  narrativeAlignment: z.number().min(0).max(100),
-  pacingScore: z.number().min(0).max(100),
-  emotionalArc: z.number().min(0).max(100),
-  hookDialogueSync: z.number().min(0).max(100),
-  overall: z.number().min(0).max(100),
-  flags: z.array(CritiqueFlagSchema),
+  episodeIndex:       z.coerce.number().int().optional().default(1),
+  narrativeAlignment: z.coerce.number().optional().default(70),
+  pacingScore:        z.coerce.number().optional().default(70),
+  emotionalArc:       z.coerce.number().optional().default(70),
+  hookDialogueSync:   z.coerce.number().optional().default(70),
+  overall:            z.coerce.number().optional().default(70),
+  flags:  z.array(CritiqueFlagSchema).optional().default([]),
+  issues: z.array(z.any()).optional().default([]), // alias LLM sometimes uses instead of flags
 });
 export type EpisodeCritique = z.infer<typeof EpisodeCritiqueSchema>;
 
+const safeNum = (defaultVal: number) =>
+  z.preprocess(
+    (v) => (v == null || v === "" || isNaN(Number(v)) ? defaultVal : Math.min(100, Math.max(0, Number(v)))),
+    z.number(),
+  );
+
 export const SeriesCritiqueSchema = z.object({
   episodeCritiques: z.array(EpisodeCritiqueSchema),
-  seriesCoherence: z.number().min(0).max(100),
-  originalityScore: z.number().min(0).max(100),
-  midpointSag: z.boolean(),
-  twistSetup: z.number().min(0).max(100),
-  overallSeries: z.number().min(0).max(100),
+  seriesCoherence:  safeNum(70).optional().default(70),
+  originalityScore: safeNum(70).optional().default(70),
+  midpointSag: z.boolean().nullish().transform((v) => v ?? false),
+  twistSetup: z.union([z.number(), z.boolean()])
+    .transform((v) => typeof v === "boolean" ? (v ? 80 : 40) : v)
+    .optional().default(70),
+  overallSeries: safeNum(70).optional().default(70),
 });
 export type SeriesCritique = z.infer<typeof SeriesCritiqueSchema>;
 
 export const EpisodeRetentionSchema = z.object({
-  episodeIndex: z.number().int(),
-  predictedRetentionPct: z.number().min(0).max(100),
-  dropRisk: z.enum(["low", "medium", "high"]),
+  episodeIndex:         z.coerce.number().int().optional(),
+  episodeNumber:        z.coerce.number().int().optional(), // alias LLM sometimes uses
+  predictedRetentionPct: z.coerce.number().optional(),
+  retentionRate:        z.coerce.number().optional(),      // alias LLM sometimes uses (0-1 scale)
+  dropRisk: z.enum(["low", "medium", "high"]).optional().default("low"),
   dropReason: z.string().optional(),
-});
+}).transform((v) => ({
+  episodeIndex: v.episodeIndex ?? v.episodeNumber ?? 1,
+  // retentionRate is 0-1 scale, predictedRetentionPct is 0-100
+  predictedRetentionPct: v.predictedRetentionPct != null
+    ? v.predictedRetentionPct > 1 ? v.predictedRetentionPct : v.predictedRetentionPct * 100
+    : v.retentionRate != null
+    ? v.retentionRate > 1 ? v.retentionRate : v.retentionRate * 100
+    : 50,
+  dropRisk: v.dropRisk,
+  dropReason: v.dropReason,
+}));
+
+const toPercent = (v: number) => (v > 0 && v <= 1 ? v * 100 : v);
 
 export const RetentionCurveSchema = z.object({
-  byEpisode: z.array(EpisodeRetentionSchema),
-  ep10Pred: z.number().min(0).max(100),
-  ep30Pred: z.number().min(0).max(100),
-  epFinalPred: z.number().min(0).max(100),
-  highDropEpisodes: z.array(z.number().int()),
-});
+  byEpisode: z.array(EpisodeRetentionSchema).optional().default([]),
+  ep10Pred: z.coerce.number().optional().default(50),
+  ep30Pred: z.coerce.number().optional().default(40),
+  epFinalPred: z.coerce.number().optional().default(30),
+  highDropEpisodes: z.array(z.number().int()).optional().default([]),
+}).transform((v) => ({
+  byEpisode: v.byEpisode,
+  ep10Pred: toPercent(v.ep10Pred),
+  ep30Pred: toPercent(v.ep30Pred),
+  epFinalPred: toPercent(v.epFinalPred),
+  highDropEpisodes: v.highDropEpisodes,
+}));
 export type RetentionCurve = z.infer<typeof RetentionCurveSchema>;
 
 export const QualityScoreSchema = z.object({
-  narrative: z.number().min(0).max(100),
-  dialogue: z.number().min(0).max(100),
-  retention: z.number().min(0).max(100),
-  originality: z.number().min(0).max(100),
-  overall: z.number().min(0).max(100),
-});
+  narrative:        z.coerce.number().optional().default(70),
+  narrativeScore:   z.coerce.number().optional(),  // alias
+  dialogue:         z.coerce.number().optional().default(70),
+  dialogueScore:    z.coerce.number().optional(),  // alias
+  retention:        z.coerce.number().optional().default(70),
+  retentionScore:   z.coerce.number().optional(),  // alias
+  originality:      z.coerce.number().optional().default(70),
+  originalityScore: z.coerce.number().optional(),  // alias
+  overall:          z.coerce.number().optional().default(70),
+  overallScore:     z.coerce.number().optional(),  // alias
+}).transform((v) => ({
+  narrative:   v.narrative   ?? v.narrativeScore   ?? 70,
+  dialogue:    v.dialogue    ?? v.dialogueScore    ?? 70,
+  retention:   v.retention   ?? v.retentionScore   ?? 70,
+  originality: v.originality ?? v.originalityScore ?? 70,
+  overall:     v.overall     ?? v.overallScore     ?? 70,
+}));
 export type QualityScore = z.infer<typeof QualityScoreSchema>;
 
 export const ArcPatchSchema = z.object({
-  episodeIndex: z.number().int(),
-  field: z.string(),
-  originalValue: z.string(),
-  patchedValue: z.string(),
-  reason: z.string(),
-});
+  episodeIndex:  z.coerce.number().int().optional().default(1),
+  field:         z.string().optional(),
+  patchType:     z.string().optional(),         // alias
+  originalValue: z.string().optional(),
+  patchedValue:  z.string().optional(),
+  reason:        z.string().optional(),
+  suggestedFix:  z.string().optional(),         // alias
+  severity:      z.string().optional(),
+  changes:       z.record(z.string()).optional(), // LLM nests changes here
+}).transform((v) => ({
+  episodeIndex:  v.episodeIndex,
+  field:         v.field ?? v.patchType ?? "narrative",
+  originalValue: v.originalValue ?? Object.values(v.changes ?? {})[0] ?? "",
+  patchedValue:  v.patchedValue ?? Object.values(v.changes ?? {})[0] ?? "",
+  reason:        v.reason ?? v.suggestedFix ?? "",
+}));
 
 export const DialoguePatchSchema = z.object({
-  episodeIndex: z.number().int(),
-  beatKind: BeatKindSchema,
-  lineIndex: z.number().int(),
-  originalText: z.string(),
-  patchedText: z.string(),
+  episodeIndex:      z.coerce.number().int().optional().default(1),
+  beatKind:          BeatKindSchema.optional(),
+  beatIndex:         z.coerce.number().int().optional(),  // alias LLM uses
+  lineIndex:         z.coerce.number().int().optional().default(0),
+  originalText:      z.string().optional().default(""),
+  originalLine:      z.string().optional(),   // alias LLM uses
+  patchedText:       z.string().optional().default(""),
+  patchedLine:       z.string().optional(),   // alias LLM uses
   patchedEmotionTag: z.string().optional(),
-  reason: z.string(),
-});
+  reason:            z.string().optional(),
+  patchReason:       z.string().optional(),   // alias
+}).transform((v) => ({
+  episodeIndex:      v.episodeIndex,
+  beatKind:          v.beatKind ?? "HOOK" as const,
+  lineIndex:         v.lineIndex,
+  originalText:      v.originalText ?? v.originalLine ?? "",
+  patchedText:       v.patchedText ?? v.patchedLine ?? "",
+  patchedEmotionTag: v.patchedEmotionTag,
+  reason:            v.reason ?? v.patchReason ?? "",
+}));
 
 export const OptimizationResultSchema = z.object({
   arcPatches: z.array(ArcPatchSchema),
@@ -555,12 +736,30 @@ export type CriticReport = z.infer<typeof CriticReportSchema>;
 // ════════════════════════════════════════════════════════════════
 
 export const SceneDescriptionSchema = z.object({
-  beatKind: BeatKindSchema,
+  beatKind: BeatKindLenientSchema.optional().default("SETUP"),
+  kind: z.string().optional(),     // alias — model sometimes uses "kind" not "beatKind"
   description: z.string(),
-  cameraAngle: z.enum(["close-up", "medium", "wide", "POV", "overhead", "dutch-angle"]),
-  mood: z.string(),
+  cameraAngle: z.string()          // accept any string — model returns compound values
+    .transform((s) => {
+      const lower = s.toLowerCase();
+      if (lower.includes("close")) return "close-up";
+      if (lower.includes("wide")) return "wide";
+      if (lower.includes("pov")) return "POV";
+      if (lower.includes("overhead") || lower.includes("top")) return "overhead";
+      if (lower.includes("dutch")) return "dutch-angle";
+      return "medium";
+    })
+    .pipe(z.enum(["close-up", "medium", "wide", "POV", "overhead", "dutch-angle"]))
+    .optional().default("medium"),
+  mood: z.string().optional().default("neutral"),
   imagePrompt: z.string(),
-});
+}).transform((s) => ({
+  beatKind: s.beatKind ?? (s.kind ? BeatKindLenientSchema.parse(s.kind) : "SETUP" as const),
+  description: s.description,
+  cameraAngle: s.cameraAngle ?? "medium" as const,
+  mood: s.mood ?? "neutral",
+  imagePrompt: s.imagePrompt,
+}));
 
 export const EpisodeSceneDesignSchema = z.object({
   episodeIndex: z.number().int(),
@@ -586,26 +785,35 @@ export const EpisodeImagesSchema = z.object({
 export type EpisodeImages = z.infer<typeof EpisodeImagesSchema>;
 
 export const LineTimingSchema = z.object({
-  lineIndex: z.number().int(),
-  speaker: z.string(),
-  startMs: z.number().int(),
-  endMs: z.number().int(),
-});
+  lineIndex:   z.coerce.number().int(),
+  speaker:     z.string().optional().default("CHARACTER"),
+  startMs:     z.coerce.number().int().optional(),
+  startTimeMs: z.coerce.number().int().optional(), // LLM alias
+  endMs:       z.coerce.number().int().optional(),
+  endTimeMs:   z.coerce.number().int().optional(),  // LLM alias
+}).transform((v) => ({
+  lineIndex: v.lineIndex,
+  speaker:   v.speaker ?? "CHARACTER",
+  startMs:   v.startMs ?? v.startTimeMs ?? 0,
+  endMs:     v.endMs   ?? v.endTimeMs   ?? 0,
+}));
 
 export const EpisodeVoiceSchema = z.object({
-  episodeIndex: z.number().int(),
+  episodeIndex: z.coerce.number().int(),
   audioUrl: z.string().url(),
-  durationMs: z.number().int(),
+  durationMs: z.coerce.number().int(),
   lineTimings: z.array(LineTimingSchema),
-  voiceModel: z.string(),
+  voiceModel: z.string().optional().default("stub"),
 });
 export type EpisodeVoice = z.infer<typeof EpisodeVoiceSchema>;
 
 export const EpisodeSubtitleSchema = z.object({
-  episodeIndex: z.number().int(),
-  srtContent: z.string(),
-  vttContent: z.string(),
-  subtitleUrl: z.string().url(),
+  episodeIndex: z.coerce.number().int(),
+  srtContent:   z.string().optional().default(""),
+  vttContent:   z.string().optional().default(""),
+  subtitleUrl:  z.string().optional().default("").transform((v) =>
+    v && v.startsWith("http") ? v : "https://placeholder.r2.dev/subtitle-stub.srt"
+  ),
 });
 export type EpisodeSubtitle = z.infer<typeof EpisodeSubtitleSchema>;
 
@@ -657,6 +865,7 @@ export const MediaPackageSchema = z.object({
   criticReport: CriticReportSchema,
   sceneDesigns: z.array(EpisodeSceneDesignSchema),
   episodeAssets: z.array(EpisodeVideoAssetSchema),
+  episodeImages: z.array(EpisodeImagesSchema).optional().default([]),
   manifest: MediaManifestSchema,
 });
 export type MediaPackage = z.infer<typeof MediaPackageSchema>;

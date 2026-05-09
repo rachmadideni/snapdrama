@@ -1,5 +1,7 @@
 import type { Job } from "bullmq";
 import { processBrowserImageJob } from "./browser-image.job.js";
+import { processPortraitGenJob } from "./portrait-gen.job.js";
+import { processGridGenJob } from "./grid-gen.job.js";
 import {
   runFullPipeline,
   runStoryPlanning,
@@ -11,7 +13,7 @@ import {
 } from "@snapdrama/mastra-pipeline";
 import type { Bible, ScriptPackage } from "@snapdrama/mastra-pipeline";
 import type { PipelineJobData, PipelineJobResult } from "../queues.js";
-import { saveProjectStage, loadProjectStage } from "../db.js";
+import { saveProjectStage, loadProjectStage, upsertCharacterRefPacks, upsertClips, loadCharacterRefPacks, loadClipImages, saveClipImages } from "../db.js";
 
 const MOCK = process.env.PIPELINE_MOCK === "true";
 
@@ -63,6 +65,46 @@ async function getScriptPackage(bible: Bible, projectId: string): Promise<Script
   return runScriptGeneration(bible);
 }
 
+// Load CriticReport from DB or run critic optimizer
+async function getCriticReport(bible: Bible, scriptPackage: ScriptPackage, projectId: string) {
+  const stored = await loadProjectStage(projectId);
+  if (stored?.criticReport) {
+    console.log(`[worker] resuming from DB — criticReport loaded (skip critic optimizer)`);
+    return stored.criticReport as Awaited<ReturnType<typeof runCriticOptimizer>>;
+  }
+  return runCriticOptimizer({ bible, scriptPackage });
+}
+
+// Beat duration targets per kind (seconds)
+const BEAT_DURATIONS: Record<string, number> = {
+  HOOK: 8, SETUP: 9, RISE: 12, TURN: 13, PEAK: 10, CLIFF: 5,
+};
+
+function beatSheetsToClips(beatSheets: Bible["beatSheets"]) {
+  const clips: Parameters<typeof upsertClips>[1] = [];
+  for (const bs of beatSheets) {
+    let cursor = 0;
+    bs.beats.forEach((beat, idx) => {
+      const kind = (beat.kind ?? "SETUP").toUpperCase();
+      const duration = beat.endSec && beat.startSec
+        ? beat.endSec - beat.startSec
+        : BEAT_DURATIONS[kind] ?? 10;
+      const startSec = beat.startSec ?? cursor;
+      const endSec = beat.endSec ?? cursor + duration;
+      clips.push({
+        episodeNum:  bs.episodeIndex,
+        clipIndex:   idx,
+        beatLabel:   kind,
+        startSec,
+        endSec,
+        durationSec: endSec - startSec,
+      });
+      cursor = endSec;
+    });
+  }
+  return clips;
+}
+
 export async function processPipelineJob(
   job: Job<PipelineJobData, PipelineJobResult>,
 ): Promise<PipelineJobResult> {
@@ -80,7 +122,20 @@ export async function processPipelineJob(
         status: "story_done",
         arc: bible.arc,
         beatSheets: bible.beatSheets,
+        title: bible.arc.title,
+        theme: bible.arc.theme,
+        hook:  bible.arc.hookPremise,
+        twist: bible.arc.twist,
       });
+      // Auto-create characterRefPacks for all arc characters
+      if (bible.arc.characters?.length) {
+        await upsertCharacterRefPacks(projectId, bible.arc.characters);
+      }
+
+      // Seed clips table from beat sheets
+      const clipRows = beatSheetsToClips(bible.beatSheets);
+      if (clipRows.length) await upsertClips(projectId, clipRows);
+
       await job.updateProgress(100);
       console.log(`[worker] story done — score ${bible.finalScore.overall}`);
       return {
@@ -100,6 +155,10 @@ export async function processPipelineJob(
         beatSheets: bible.beatSheets,
         voiceProfiles: pkg.charVoiceProfiles,
         scripts: pkg.scripts,
+        title: bible.arc.title,
+        theme: bible.arc.theme,
+        hook:  bible.arc.hookPremise,
+        twist: bible.arc.twist,
       });
       await job.updateProgress(100);
       console.log(`[worker] script done — avgScore ${pkg.batchScore.avgOverall}`);
@@ -120,6 +179,11 @@ export async function processPipelineJob(
         status: "critic_done",
         criticReport: report,
       });
+      // Re-upsert in case critic stage refined arc.characters
+      if (bible.arc.characters?.length) {
+        await upsertCharacterRefPacks(projectId, bible.arc.characters);
+      }
+
       await job.updateProgress(100);
       console.log(`[worker] critic done — quality ${report.qualityScore.overall} readyForMedia=${report.readyForMedia}`);
       return {
@@ -134,9 +198,26 @@ export async function processPipelineJob(
       await job.updateProgress(20);
       const scriptPackage = await getScriptPackage(bible, projectId);
       await job.updateProgress(40);
-      const report = await runCriticOptimizer({ bible, scriptPackage });
+      const report = await getCriticReport(bible, scriptPackage, projectId);
+
+      // Re-upsert in case critic stage refined arc.characters
+      if (bible.arc.characters?.length) {
+        await upsertCharacterRefPacks(projectId, bible.arc.characters);
+      }
+      // Seed clips table if not already done (might be empty if story ran before clip seeding was added)
+      const clipRows = beatSheetsToClips(bible.beatSheets);
+      if (clipRows.length) await upsertClips(projectId, clipRows);
       await job.updateProgress(60);
-      const media = await runMediaAgents(report);
+
+      // Load CharRefPacks so image gen can use portrait i2i
+      const charRefPacks = await loadCharacterRefPacks(projectId);
+      // Load existing clip images — image gen will skip clips that already have imageUrl
+      const existingImages = await loadClipImages(projectId);
+      const media = await runMediaAgents(report, projectId, charRefPacks, existingImages);
+      // Write generated image URLs back to clips table
+      if (media.episodeImages?.length) {
+        await saveClipImages(projectId, media.episodeImages);
+      }
       await saveProjectStage(projectId, { status: "media_done" });
       await job.updateProgress(100);
       console.log(`[worker] media done — manifest ${media.manifest.manifestUrl}`);
@@ -160,6 +241,9 @@ export async function processPipelineJob(
         voiceProfiles: pkg.charVoiceProfiles,
         scripts: pkg.scripts,
       });
+      if (bible.arc.characters?.length) {
+        await upsertCharacterRefPacks(projectId, bible.arc.characters);
+      }
       await job.updateProgress(100);
       console.log(`[worker] inject-arc done — avgScore ${pkg.batchScore.avgOverall}`);
       return { type, status: "success", projectId };
@@ -218,6 +302,14 @@ export async function processPipelineJob(
       await job.updateProgress(100);
       console.log(`[worker] inject-voices done — avgScore ${pkg.batchScore.avgOverall}`);
       return { type, status: "success", projectId };
+    }
+
+    case "portrait-gen": {
+      return processPortraitGenJob(job);
+    }
+
+    case "grid-gen": {
+      return processGridGenJob(job);
     }
 
     case "browser-image-gen": {

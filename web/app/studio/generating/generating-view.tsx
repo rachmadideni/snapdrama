@@ -14,9 +14,10 @@ function formatTime(sec: number) {
 
 interface GeneratingViewProps {
   jobId: string;
+  projectId?: string;
 }
 
-export function GeneratingView({ jobId }: GeneratingViewProps) {
+export function GeneratingView({ jobId, projectId }: GeneratingViewProps) {
   const router = useRouter();
   const { state, progress, result, error, elapsedSec } = useJobStream(jobId);
 
@@ -24,11 +25,16 @@ export function GeneratingView({ jobId }: GeneratingViewProps) {
   const isFailed = state === "failed";
   const isActive = state === "active" || state === "waiting";
 
+  const resultAny = result as { type?: string; projectId?: string } | null;
+  const jobType = resultAny?.type ?? "story";
+  const isMediaJob = jobType === "media" || jobType === "full";
+  const resolvedProjectId = projectId ?? resultAny?.projectId;
+
   // Extract arc data from result for live preview (show when > 80% complete)
   const arcData = isCompleted && result
     ? (result as { bible?: { arc?: { title?: string; theme?: string; hookPremise?: string; twist?: string } } })?.bible?.arc ?? null
     : null;
-  const showPreview = progress >= 80 || isCompleted;
+  const showPreview = !isMediaJob && (progress >= 80 || isCompleted);
 
   return (
     <div className="mx-auto max-w-2xl px-6 py-10 space-y-8">
@@ -54,8 +60,8 @@ export function GeneratingView({ jobId }: GeneratingViewProps) {
             {isFailed
               ? "Generation failed"
               : isCompleted
-              ? "Story Bible generated"
-              : "Generating narrative arc…"}
+              ? isMediaJob ? "Media generation complete" : "Story Bible generated"
+              : isMediaJob ? "Generating images & audio…" : "Generating narrative arc…"}
           </span>
           {isActive && (
             <span className="ml-auto text-xs text-muted-foreground tabular-nums">
@@ -103,12 +109,29 @@ export function GeneratingView({ jobId }: GeneratingViewProps) {
               ⟳ Regenerate
             </Button>
           </div>
-          {isCompleted && (
+          {isCompleted && !isMediaJob && (
             <Button onClick={() => router.push(`/studio/review?jobId=${jobId}`)}>
               Approve Arc →
             </Button>
           )}
-          {isFailed && (
+          {isCompleted && isMediaJob && resolvedProjectId && (
+            <Button onClick={() => router.push(`/studio/production/${resolvedProjectId}/refs`)}>
+              View Results →
+            </Button>
+          )}
+          {isFailed && resolvedProjectId && (
+            <Button
+              variant="outline"
+              onClick={async () => {
+                const res = await fetch(`/api/project/${resolvedProjectId}/start-media`, { method: "POST" });
+                const json = await res.json();
+                if (res.ok) router.push(`/studio/generating?jobId=${json.jobId}&projectId=${resolvedProjectId}`);
+              }}
+            >
+              ↺ Retry Media
+            </Button>
+          )}
+          {isFailed && !resolvedProjectId && (
             <Button variant="outline" onClick={() => router.push("/")}>
               ← Back
             </Button>

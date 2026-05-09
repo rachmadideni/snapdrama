@@ -31,9 +31,23 @@ export class BytePlusImageProvider implements ImageProvider {
     };
 
     if (req.model === "seededit-3-0-i2i") {
-      if (!req.referenceImageUrl) throw new Error("seededit-3-0-i2i requires referenceImageUrl");
-      body.image = req.referenceImageUrl;
-      body.guidance_scale = req.guidanceScale ?? 5.5;
+      // Build image array: prefer explicit referenceImageUrls, fallback single referenceImageUrl
+      const refUrls = req.referenceImageUrls?.length
+        ? req.referenceImageUrls
+        : req.referenceImageUrl
+          ? [req.referenceImageUrl]
+          : null;
+      if (!refUrls) throw new Error("seededit-3-0-i2i requires referenceImageUrl or referenceImageUrls");
+
+      if (modelId.includes("seededit")) {
+        // SeedEdit format: single string + guidance_scale
+        body.image = refUrls[0];
+        body.guidance_scale = req.guidanceScale ?? 5.5;
+      } else {
+        // Seedream I2I format: image array + sequential_image_generation
+        body.image = refUrls;
+        body.sequential_image_generation = "disabled";
+      }
       if (req.seed != null) body.seed = req.seed;
     }
 

@@ -1,7 +1,9 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
+import { createHash } from "node:crypto";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { GeneratedFrameSchema, LineTimingSchema } from "../schemas";
+import { byteplusImageProvider } from "../lib/providers/index.js";
 
 // ── Cloudflare R2 client (S3-compatible, zero egress fees) ────────────────────
 // Required env vars:
@@ -32,33 +34,75 @@ export async function uploadToR2(key: string, body: Buffer | string, contentType
   return `${R2_PUBLIC_URL}/${key}`;
 }
 
-// ── Image generation (Replicate / Fal.ai) ─────────────────────────────────────
+// ── Image generation (BytePlus Seedream-4) ───────────────────────────────────
 
 export const imageGenerateTool = createTool({
   id: "image-generate",
-  description: "Generate a single image frame via Replicate/Fal.ai. Returns R2 URL.",
+  description: "Generate a single image frame via BytePlus Seedream-4. Returns R2 URL.",
   inputSchema: z.object({
     prompt: z.string(),
     negativePrompt: z.string().default("text, watermark, blurry, low quality"),
     width: z.number().int().default(1080),
     height: z.number().int().default(1920),
-    model: z.string().default("fal-ai/flux/schnell"),
+    referenceImageUrl: z.string().optional(), // CharRefPack portrait → SeedEdit i2i
     seed: z.number().int().optional(),
   }),
   outputSchema: GeneratedFrameSchema.omit({ beatKind: true }),
-  execute: async ({ seed: inputSeed, model: inputModel, width: inputWidth, height: inputHeight }) => {
-    // TODO: const result = await fal.subscribe(model, { input: { prompt, ... } });
+  execute: async ({ prompt, referenceImageUrl, seed: inputSeed, width: inputWidth, height: inputHeight }) => {
     const seed = inputSeed ?? Math.floor(Math.random() * 999999);
-    const model = inputModel ?? "fal-ai/flux/schnell";
     const widthPx = inputWidth ?? 1080;
     const heightPx = inputHeight ?? 1920;
-    return {
-      imageUrl: `${R2_PUBLIC_URL}/frames/stub_${seed}.jpg`,
-      seed,
-      model,
-      widthPx,
-      heightPx,
-    };
+
+    let tempUrl: string;
+    let usedModel: string;
+
+    try {
+      if (referenceImageUrl) {
+        // i2i — preserve character face from portrait
+        const result = await byteplusImageProvider.generateImage({
+          model: "seededit-3-0-i2i",
+          prompt,
+          referenceImageUrl,
+          size: "1K",
+          guidanceScale: 6.0,
+        });
+        tempUrl = result.url;
+        usedModel = "seededit-3-0-i2i";
+      } else {
+        // t2i — text only
+        const result = await byteplusImageProvider.generateImage({
+          model: "seedream-4-0",
+          prompt,
+          size: "1K",
+        });
+        tempUrl = result.url;
+        usedModel = "seedream-4-0";
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // i2i model unavailable → fallback t2i
+      if (referenceImageUrl && (msg.includes("404") || msg.includes("NotFound") || msg.includes("does not exist"))) {
+        const result = await byteplusImageProvider.generateImage({
+          model: "seedream-4-0",
+          prompt,
+          size: "1K",
+        });
+        tempUrl = result.url;
+        usedModel = "seedream-4-0-fallback";
+      } else {
+        throw err;
+      }
+    }
+
+    // Download temp URL → upload to R2
+    const fetchRes = await fetch(tempUrl);
+    if (!fetchRes.ok) throw new Error(`Frame fetch failed ${fetchRes.status}: ${tempUrl}`);
+    const buffer = Buffer.from(await fetchRes.arrayBuffer());
+    const hash = createHash("sha256").update(buffer).digest("hex").slice(0, 8);
+    const key = `frames/${Date.now()}_${seed}_${hash}.jpg`;
+    const imageUrl = await uploadToR2(key, buffer, "image/jpeg");
+
+    return { imageUrl, seed, model: usedModel, widthPx, heightPx };
   },
 });
 

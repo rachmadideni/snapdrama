@@ -11,6 +11,11 @@ export const projects = pgTable("projects", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
   status:    text("status").notNull().default("draft"),
   jobId:     text("job_id"),
+  // Arc metadata — extracted from bible.arc after story stage for fast queries
+  title:     text("title"),
+  theme:     text("theme"),
+  hook:      text("hook"),
+  twist:     text("twist"),
   brief:     jsonb("brief").notNull(),
   prompts:   jsonb("prompts"),
   // Legacy JSONB blobs — kept for backward compat, normalized tables are source of truth
@@ -36,11 +41,16 @@ export const characterRefPacks = pgTable("character_ref_packs", {
   characterId: text("character_id").notNull(),
   version:     integer("version").notNull().default(1),
 
+  // User-supplied reference photo (optional — if present, portrait uses SeedEdit i2i instead of t2i)
+  referenceImageUrl:   text("reference_image_url"),
+  referenceImageHash:  text("reference_image_hash"),
+
   // Visual locks
-  portraitUrl:        text("portrait_url"),
-  portraitHash:       text("portrait_hash"),
-  referenceGridUrl:   text("reference_grid_url"),
-  referenceGridHash:  text("reference_grid_hash"),
+  portraitUrl:         text("portrait_url"),
+  portraitHash:        text("portrait_hash"),
+  referenceGridUrl:    text("reference_grid_url"),
+  referenceGridHash:   text("reference_grid_hash"),
+  referenceFrameUrls:  jsonb("reference_frame_urls"), // { front_full, front_upper, face_close, quarter_left, profile_left, quarter_right, profile_right, back_full, back_upper }
 
   // Prompt locks
   appearancePrompt:   text("appearance_prompt").notNull().default(""),
@@ -148,3 +158,34 @@ export const costEvents = pgTable("cost_events", {
 
 export type CostEvent    = typeof costEvents.$inferSelect;
 export type NewCostEvent = typeof costEvents.$inferInsert;
+
+// ── Model Configs ─────────────────────────────────────────────────────────────
+
+export const modelConfigs = pgTable("model_configs", {
+  key:         text("key").primaryKey(),
+  value:       text("value").notNull(),
+  label:       text("label").notNull(),
+  category:    text("category").notNull(), // llm | image | video | audio
+  description: text("description"),
+  updatedAt:   timestamp("updated_at").defaultNow().notNull(),
+});
+
+export type ModelConfig    = typeof modelConfigs.$inferSelect;
+export type NewModelConfig = typeof modelConfigs.$inferInsert;
+
+// ── AI Model Master List ───────────────────────────────────────────────────────
+
+export const aiModels = pgTable("ai_models", {
+  id:       uuid("id").primaryKey().defaultRandom(),
+  name:     text("name").notNull().unique(), // model ID used in API calls
+  label:    text("label").notNull(),          // human-readable display name
+  category: text("category").notNull(),       // llm | image | video | audio
+  tag:      text("tag"),                      // badge hint: Pro | Fast | Lite | T2I | I2I
+  provider: text("provider"),                 // byteplus-ark | elevenlabs | etc.
+  enabled:  boolean("enabled").notNull().default(true),
+}, (t) => [
+  index("idx_ai_models_category").on(t.category),
+]);
+
+export type AiModel    = typeof aiModels.$inferSelect;
+export type NewAiModel = typeof aiModels.$inferInsert;

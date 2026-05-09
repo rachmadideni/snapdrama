@@ -11,7 +11,9 @@ export const connection = new IORedis(process.env.REDIS_URL ?? "redis://localhos
 export type PipelineJobType =
   | "full" | "story" | "script" | "critic" | "media"
   | "inject-arc" | "inject-beats" | "inject-voices" | "save-manual"
-  | "browser-image-gen";
+  | "browser-image-gen"
+  | "portrait-gen"
+  | "grid-gen";
 
 export interface PipelineJobData {
   type: PipelineJobType;

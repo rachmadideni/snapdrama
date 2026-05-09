@@ -75,18 +75,21 @@ IMPORTANT: Respond with ONLY a valid JSON object or array. No markdown code bloc
   // JSON enforced via prompt instruction only.
   const opts: GenerateOpts = {};
 
-  // Log full prompt + fieldHint for debugging
-  console.log(`\n${"=".repeat(60)}`);
-  console.log(`[PROMPT ${new Date().toISOString()}]`);
-  console.log(`[FIELD_HINT]${fieldHint || " (none)"}`);
-  console.log(`[FULL_PROMPT]\n${fullPrompt}`);
-  console.log("=".repeat(60));
+  if (process.env.DEBUG_PROMPTS === "true") {
+    console.log(`\n${"=".repeat(60)}`);
+    console.log(`[PROMPT ${new Date().toISOString()}]`);
+    console.log(`[FIELD_HINT]${fieldHint || " (none)"}`);
+    console.log(`[FULL_PROMPT]\n${fullPrompt}`);
+    console.log("=".repeat(60));
+  }
 
   const res = await generateWithRetry(agent, fullPrompt, opts);
   const raw = (res.text ?? "").trim();
 
-  // Log raw response for debugging
-  console.log(`[RESPONSE ${new Date().toISOString()}]\n${raw.slice(0, 400)}\n===`);
+  // Raw response logging disabled — set DEBUG_RESPONSES=true to re-enable
+  if (process.env.DEBUG_RESPONSES === "true") {
+    console.log(`[RESPONSE ${new Date().toISOString()}]\n${raw.slice(0, 400)}\n===`);
+  }
 
   // Strip markdown code fences
   const stripped = raw

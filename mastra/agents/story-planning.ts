@@ -64,8 +64,8 @@ Score the arc + beat sheets across four axes (0–100):
 - tropeFreshness: novelty vs cliché index
 
 overall = weighted avg (hookStrength 30%, emotion 25%, retentionPred 30%, tropeFreshness 15%).
-Flag specific eps/beats that drag the score. severity: info | warn | block.
 Score >85 only if genuinely tier-1. Output: ScoreSchema.
+flags: max 3 items. Each reason MUST be under 60 chars. severity: info | warn | block.
   `.trim(),
 });
 

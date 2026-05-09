@@ -1,11 +1,11 @@
 import { GeneratingView } from "./generating-view";
 
 interface PageProps {
-  searchParams: Promise<{ jobId?: string }>;
+  searchParams: Promise<{ jobId?: string; projectId?: string }>;
 }
 
 export default async function GeneratingPage({ searchParams }: PageProps) {
-  const { jobId } = await searchParams;
+  const { jobId, projectId } = await searchParams;
 
   if (!jobId || jobId === "undefined" || jobId === "null") {
     return (
@@ -15,5 +15,5 @@ export default async function GeneratingPage({ searchParams }: PageProps) {
     );
   }
 
-  return <GeneratingView jobId={jobId} />;
+  return <GeneratingView jobId={jobId} projectId={projectId} />;
 }

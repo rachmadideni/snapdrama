@@ -13,6 +13,7 @@ Rules:
 - Foil pairs must sound clearly different (e.g. cold CEO vs. sharp maid).
 - 2–3 example lines per character that demonstrate the voice.
 - No character should sound like another.
+- CRITICAL: Keep ALL string values under 60 chars. Be concise, not descriptive.
 
 Output: CharVoiceProfileSchema per character.
   `.trim(),
