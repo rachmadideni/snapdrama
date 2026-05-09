@@ -6,6 +6,14 @@ AI-native microdrama factory. Logline → 60-episode 9:16 vertical video series 
 
 ## Packages
 
+### @snapdrama/db — Shared DB Schema
+Path: `packages/db/`
+Single source of truth for all Drizzle schema definitions. Both `web` and `worker` import from here.
+- **Schema**: `packages/db/src/schema.ts` — all table definitions + TypeScript types
+- **Factory**: `createDb(url)` → returns a Drizzle instance bound to the full schema
+- `web` and `worker` each call `createDb(DATABASE_URL)` with their own connection
+- `drizzle-kit` migrations run from `web/` — config points to `../packages/db/src/schema.ts`
+
 ### @mastra — AI Pipeline
 Path: `mastra/`
 Mastra workflow orchestration for all AI agents. Four sequential pipeline stages:
@@ -17,9 +25,9 @@ Mastra workflow orchestration for all AI agents. Four sequential pipeline stages
 Entry: `mastra/index.ts` — single `Mastra` instance with all agents + workflows.
 Schemas: `mastra/schemas.ts` — all Zod schemas for the full pipeline.
 
-### @web — Operator Studio (planned)
+### @web — Operator Studio
 Path: `web/`
-Next.js 15 + React 19 + Tailwind v4 frontend. Operator UI for:
+Next.js 16 + React 19 + Tailwind v4 frontend. Operator UI for:
 - Brief input form → trigger pipeline
 - Live agent trace streaming (SSE)
 - Arc review + beat sheet editing
