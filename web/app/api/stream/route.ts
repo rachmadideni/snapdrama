@@ -45,9 +45,11 @@ export async function GET(req: NextRequest) {
         }
 
         const state = await job.getState();
-        const progress = (job.progress as number) ?? 0;
+        const raw = job.progress;
+        const progress = typeof raw === "number" ? raw : (raw as { pct?: number })?.pct ?? 0;
+        const traces   = typeof raw === "object" && raw ? (raw as { traces?: unknown[] }).traces ?? [] : [];
 
-        send({ type: "progress", jobId, state, progress });
+        send({ type: "progress", jobId, state, progress, traces });
 
         if (state === "completed") {
           send({

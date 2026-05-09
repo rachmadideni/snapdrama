@@ -40,11 +40,24 @@ export async function PATCH(
 
   const allowed: Record<string, unknown> = {};
   if (body.characterSheets !== undefined) allowed.characterSheets = body.characterSheets;
-  if (body.characterRefs !== undefined) allowed.characterRefs = body.characterRefs;
+  if (body.characterRefs    !== undefined) allowed.characterRefs    = body.characterRefs;
+
+  // Title edit: update flat column + patch arc.title inside JSONB atomically
+  if (body.title !== undefined) {
+    const title = String(body.title).trim();
+    if (!title) return NextResponse.json({ error: "title empty" }, { status: 400 });
+    allowed.title = title;
+    // Load current arc to patch title inside it
+    const [row] = await db.select({ arc: projects.arc }).from(projects).where(eq(projects.id, id));
+    if (row?.arc) {
+      const arc = row.arc as Record<string, unknown>;
+      allowed.arc = { ...arc, title };
+    }
+  }
 
   if (Object.keys(allowed).length === 0)
     return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
 
-  await db.update(projects).set(allowed).where(eq(projects.id, id));
+  await db.update(projects).set(allowed as never).where(eq(projects.id, id));
   return NextResponse.json({ ok: true });
 }

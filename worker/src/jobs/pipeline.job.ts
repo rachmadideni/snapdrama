@@ -17,6 +17,15 @@ import { saveProjectStage, loadProjectStage, upsertCharacterRefPacks, upsertClip
 
 const MOCK = process.env.PIPELINE_MOCK === "true";
 
+// ── Trace helpers ─────────────────────────────────────────────────────────────
+
+interface TraceEvent { label: string; status: "active" | "done" | "error"; }
+
+async function emit(job: Job, pct: number, traces: TraceEvent[]) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await (job as any).updateProgress({ pct, traces });
+}
+
 async function mockPipeline(
   job: Job<PipelineJobData, PipelineJobResult>,
   type: string,
@@ -116,8 +125,13 @@ export async function processPipelineJob(
 
   switch (type) {
     case "story": {
-      await job.updateProgress(10);
+      await emit(job, 10, [{ label: "Generating narrative arc", status: "active" }]);
       const bible = await runStoryPlanning(brief);
+      await emit(job, 70, [
+        { label: "Generating narrative arc", status: "done" },
+        { label: "Scoring & critic pass", status: "done" },
+        { label: "Seeding characters & clips", status: "active" },
+      ]);
       await saveProjectStage(projectId, {
         status: "story_done",
         arc: bible.arc,
@@ -127,16 +141,16 @@ export async function processPipelineJob(
         hook:  bible.arc.hookPremise,
         twist: bible.arc.twist,
       });
-      // Auto-create characterRefPacks for all arc characters
       if (bible.arc.characters?.length) {
         await upsertCharacterRefPacks(projectId, bible.arc.characters);
       }
-
-      // Seed clips table from beat sheets
       const clipRows = beatSheetsToClips(bible.beatSheets);
       if (clipRows.length) await upsertClips(projectId, clipRows);
-
-      await job.updateProgress(100);
+      await emit(job, 100, [
+        { label: "Generating narrative arc", status: "done" },
+        { label: "Scoring & critic pass", status: "done" },
+        { label: "Seeding characters & clips", status: "done" },
+      ]);
       console.log(`[worker] story done — score ${bible.finalScore.overall}`);
       return {
         type, status: "success", projectId,
@@ -145,10 +159,18 @@ export async function processPipelineJob(
     }
 
     case "script": {
-      await job.updateProgress(10);
+      await emit(job, 10, [{ label: "Loading story arc", status: "active" }]);
       const bible = await getBible(brief, projectId);
-      await job.updateProgress(40);
+      await emit(job, 40, [
+        { label: "Story arc ready", status: "done" },
+        { label: "Writing episode scripts", status: "active" },
+      ]);
       const pkg = await runScriptGeneration(bible);
+      await emit(job, 90, [
+        { label: "Story arc ready", status: "done" },
+        { label: "Writing episode scripts", status: "done" },
+        { label: "Saving to database", status: "active" },
+      ]);
       await saveProjectStage(projectId, {
         status: "script_done",
         arc: bible.arc,
@@ -160,7 +182,11 @@ export async function processPipelineJob(
         hook:  bible.arc.hookPremise,
         twist: bible.arc.twist,
       });
-      await job.updateProgress(100);
+      await emit(job, 100, [
+        { label: "Story arc ready", status: "done" },
+        { label: "Writing episode scripts", status: "done" },
+        { label: "Saving to database", status: "done" },
+      ]);
       console.log(`[worker] script done — avgScore ${pkg.batchScore.avgOverall}`);
       return {
         type, status: "success", projectId,
@@ -169,22 +195,31 @@ export async function processPipelineJob(
     }
 
     case "critic": {
-      await job.updateProgress(10);
+      await emit(job, 10, [{ label: "Loading story arc", status: "active" }]);
       const bible = await getBible(brief, projectId);
-      await job.updateProgress(30);
+      await emit(job, 30, [
+        { label: "Story arc ready", status: "done" },
+        { label: "Loading scripts", status: "active" },
+      ]);
       const scriptPackage = await getScriptPackage(bible, projectId);
-      await job.updateProgress(60);
+      await emit(job, 60, [
+        { label: "Story arc ready", status: "done" },
+        { label: "Scripts ready", status: "done" },
+        { label: "Running critic & retention model", status: "active" },
+      ]);
       const report = await runCriticOptimizer({ bible, scriptPackage });
       await saveProjectStage(projectId, {
         status: "critic_done",
         criticReport: report,
       });
-      // Re-upsert in case critic stage refined arc.characters
       if (bible.arc.characters?.length) {
         await upsertCharacterRefPacks(projectId, bible.arc.characters);
       }
-
-      await job.updateProgress(100);
+      await emit(job, 100, [
+        { label: "Story arc ready", status: "done" },
+        { label: "Scripts ready", status: "done" },
+        { label: "Running critic & retention model", status: "done" },
+      ]);
       console.log(`[worker] critic done — quality ${report.qualityScore.overall} readyForMedia=${report.readyForMedia}`);
       return {
         type, status: "success", projectId,
@@ -193,23 +228,30 @@ export async function processPipelineJob(
     }
 
     case "media": {
-      await job.updateProgress(5);
+      await emit(job, 5,  [{ label: "Loading story arc", status: "active" }]);
       const bible = await getBible(brief, projectId);
-      await job.updateProgress(20);
+      await emit(job, 20, [
+        { label: "Story arc ready", status: "done" },
+        { label: "Loading scripts", status: "active" },
+      ]);
       const scriptPackage = await getScriptPackage(bible, projectId);
-      await job.updateProgress(40);
+      await emit(job, 40, [
+        { label: "Story arc ready", status: "done" },
+        { label: "Scripts ready", status: "done" },
+        { label: "Running critic", status: "active" },
+      ]);
       const report = await getCriticReport(bible, scriptPackage, projectId);
-
-      // Re-upsert in case critic stage refined arc.characters
       if (bible.arc.characters?.length) {
         await upsertCharacterRefPacks(projectId, bible.arc.characters);
       }
-      // Seed clips table if not already done (might be empty if story ran before clip seeding was added)
       const clipRows = beatSheetsToClips(bible.beatSheets);
       if (clipRows.length) await upsertClips(projectId, clipRows);
-      await job.updateProgress(60);
-
-      // Load CharRefPacks so image gen can use portrait i2i
+      await emit(job, 60, [
+        { label: "Story arc ready", status: "done" },
+        { label: "Scripts ready", status: "done" },
+        { label: "Critic scored", status: "done" },
+        { label: "Generating scene images", status: "active" },
+      ]);
       const charRefPackRows = await loadCharacterRefPacks(projectId);
       const charRefPacks = charRefPackRows.map((p) => ({
         characterId:       p.characterId,
@@ -218,15 +260,19 @@ export async function processPipelineJob(
         referenceFrameUrls: p.referenceFrameUrls as Record<string, string> | null,
         appearancePrompt:  p.appearancePrompt,
       }));
-      // Load existing clip images — image gen will skip clips that already have imageUrl
       const existingImages = await loadClipImages(projectId);
       const media = await runMediaAgents(report, projectId, charRefPacks, existingImages);
-      // Write generated image URLs back to clips table
       if (media.episodeImages?.length) {
         await saveClipImages(projectId, media.episodeImages);
       }
       await saveProjectStage(projectId, { status: "media_done" });
-      await job.updateProgress(100);
+      await emit(job, 100, [
+        { label: "Story arc ready", status: "done" },
+        { label: "Scripts ready", status: "done" },
+        { label: "Critic scored", status: "done" },
+        { label: "Scene images generated", status: "done" },
+        { label: "Manifest built", status: "done" },
+      ]);
       console.log(`[worker] media done — manifest ${media.manifest.manifestUrl}`);
       return {
         type, status: "success", projectId,

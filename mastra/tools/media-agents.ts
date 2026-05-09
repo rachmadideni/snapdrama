@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createHash } from "node:crypto";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { GeneratedFrameSchema, LineTimingSchema } from "../schemas";
-import { byteplusImageProvider } from "../lib/providers/index.js";
+import { imageProviderRouter } from "../lib/providers/index.js";
 
 // ── Cloudflare R2 client (S3-compatible, zero egress fees) ────────────────────
 // Required env vars:
@@ -59,7 +59,7 @@ export const imageGenerateTool = createTool({
     try {
       if (referenceImageUrl) {
         // i2i — preserve character face from portrait
-        const result = await byteplusImageProvider.generateImage({
+        const result = await imageProviderRouter.generateImage({
           model: "seededit-3-0-i2i",
           prompt,
           referenceImageUrl,
@@ -70,7 +70,7 @@ export const imageGenerateTool = createTool({
         usedModel = "seededit-3-0-i2i";
       } else {
         // t2i — text only
-        const result = await byteplusImageProvider.generateImage({
+        const result = await imageProviderRouter.generateImage({
           model: "seedream-4-0",
           prompt,
           size: "1K",
@@ -82,7 +82,7 @@ export const imageGenerateTool = createTool({
       const msg = err instanceof Error ? err.message : String(err);
       // i2i model unavailable → fallback t2i
       if (referenceImageUrl && (msg.includes("404") || msg.includes("NotFound") || msg.includes("does not exist"))) {
-        const result = await byteplusImageProvider.generateImage({
+        const result = await imageProviderRouter.generateImage({
           model: "seedream-4-0",
           prompt,
           size: "1K",
