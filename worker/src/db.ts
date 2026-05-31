@@ -14,15 +14,15 @@ export { projects, characterRefPacks, modelConfigs, clips };
 
 export async function saveClipImages(
   projectId: string,
-  episodeImages: Array<{ episodeIndex: number; frames: Array<{ imageUrl: string }> }>,
+  episodeImages: Array<{ episodeIndex: number; frames: Array<{ imageUrl: string; scenePrompt?: string | null }> }>,
 ): Promise<void> {
   for (const ep of episodeImages) {
     for (let idx = 0; idx < ep.frames.length; idx++) {
-      const { imageUrl } = ep.frames[idx];
+      const { imageUrl, scenePrompt } = ep.frames[idx];
       if (!imageUrl || imageUrl.includes("placeholder")) continue;
       await db
         .update(clips)
-        .set({ imageUrl })
+        .set({ imageUrl, ...(scenePrompt ? { scenePrompt } : {}) })
         .where(sql`project_id = ${projectId} AND episode_num = ${ep.episodeIndex} AND clip_index = ${idx}`);
     }
   }
@@ -174,6 +174,20 @@ export async function loadCharsPendingGrid(projectId: string) {
     .from(characterRefPacks)
     .where(eq(characterRefPacks.projectId, projectId));
   return rows.filter((r) => r.portraitUrl && !r.referenceGridUrl);
+}
+
+export async function saveReferenceGrid(
+  id: string,
+  gridUrl: string,
+  gridHash: string,
+): Promise<void> {
+  await client.unsafe(
+    `UPDATE character_ref_packs
+     SET reference_grid_url  = $1,
+         reference_grid_hash = $2
+     WHERE id = $3`,
+    [gridUrl, gridHash, id] as string[],
+  );
 }
 
 export async function saveGridFrameUrls(

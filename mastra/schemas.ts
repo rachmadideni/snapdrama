@@ -23,7 +23,7 @@ export const CharacterSchema = z.object({
   // accept "role" or "archetype" from LLM, normalize to "role"
   role: z.string().optional(),
   archetype: z.string().optional(),
-  age: z.coerce.number().int().optional(),
+  age: z.coerce.number().int().optional().catch(undefined),
   // accept missing traits from LLM
   traits: z.array(z.string()).optional().default([]),
 }).transform((c) => ({
@@ -401,19 +401,27 @@ export const EpisodeScriptScoreSchema = z.object({
     hookLine:     z.coerce.number().optional(),
     cliffLine:    z.coerce.number().optional(),
   }).optional(),
-  flags:      z.array(ScriptFlagSchema).optional().default([]),
-  lineIssues: z.array(z.any()).optional().default([]),
-}).transform((v) => ({
-  episodeIndex: v.episodeIndex,
-  episodeTitle: v.episodeTitle,
-  naturalness:  v.naturalness  ?? v.axisScores?.naturalness  ?? 70,
-  emotionPunch: v.emotionPunch ?? v.axisScores?.emotionPunch ?? 70,
-  hookLine:     v.hookLine     ?? v.axisScores?.hookLine     ?? 70,
-  cliffLine:    v.cliffLine    ?? v.axisScores?.cliffLine    ?? 70,
-  overall:      v.overall      ?? v.overallScore             ?? 70,
-  flags:        v.flags,
-  lineIssues:   v.lineIssues,
-}));
+  // Cap flags array — LLM sometimes dumps dozens; workflow only needs warn/block
+  flags: z.array(z.union([ScriptFlagSchema, z.any()])).optional().default([]),
+}).transform((v) => {
+  const rawFlags = (v.flags ?? []) as Array<{ severity?: string; episodeIndex?: number; beatKind?: string; lineIndex?: number; reason?: string }>;
+  const parsedFlags = rawFlags
+    .map((f) => ScriptFlagSchema.safeParse(f))
+    .filter((r) => r.success)
+    .map((r) => (r as { success: true; data: z.infer<typeof ScriptFlagSchema> }).data)
+    .filter((f) => f.severity !== "info")  // keep only warn/block — info adds noise
+    .slice(0, 5);                           // cap at 5 — enough signal for patcher
+  return {
+    episodeIndex: v.episodeIndex,
+    episodeTitle: v.episodeTitle,
+    naturalness:  v.naturalness  ?? v.axisScores?.naturalness  ?? 70,
+    emotionPunch: v.emotionPunch ?? v.axisScores?.emotionPunch ?? 70,
+    hookLine:     v.hookLine     ?? v.axisScores?.hookLine     ?? 70,
+    cliffLine:    v.cliffLine    ?? v.axisScores?.cliffLine    ?? 70,
+    overall:      v.overall      ?? v.overallScore             ?? 70,
+    flags:        parsedFlags,
+  };
+});
 export type EpisodeScriptScore = z.infer<typeof EpisodeScriptScoreSchema>;
 
 export const ScriptBatchScoreSchema = z.object({
@@ -422,8 +430,13 @@ export const ScriptBatchScoreSchema = z.object({
     z.string().transform(() => null),   // LLM adds explanatory strings — discard
     z.null(),
   ])).transform((arr) => arr.filter((s): s is z.infer<typeof EpisodeScriptScoreSchema> => s !== null)),
-  avgOverall: z.number().min(0).max(100).optional().default(70),
-  weakEpisodes: z.array(z.number().int()).optional().default([]),
+  avgOverall: z.coerce.number().min(0).max(100).optional().default(70),
+  weakEpisodes: z.array(
+    z.union([
+      z.number().int(),
+      z.object({ episodeIndex: z.coerce.number().int() }).transform((o) => o.episodeIndex),
+    ])
+  ).optional().default([]),
 });
 export type ScriptBatchScore = z.infer<typeof ScriptBatchScoreSchema>;
 
@@ -449,15 +462,18 @@ export type VoiceConsistencyReport = z.infer<typeof VoiceConsistencyReportSchema
 
 const VoiceAttrSchema = z.object({
   vocabularyRange:   z.string().optional(),
-  vocabulary_range:  z.string().optional(), // snake_case alias
+  vocabulary_range:  z.string().optional(),
+  vocabRange:        z.string().optional(), // short alias model uses
+  vocab:             z.string().optional(), // minimal alias
   sentenceLength:    z.string().optional(),
-  sentence_length:   z.string().optional(), // snake_case alias
+  sentence_length:   z.string().optional(),
   emotionalDefaults: z.string().optional(),
-  emotional_defaults:z.string().optional(), // snake_case alias
+  emotional_defaults:z.string().optional(),
   speechTics:        z.string().optional(),
-  speech_tics:       z.string().optional(), // snake_case alias
+  speech_tics:       z.string().optional(),
   exampleLines:      z.array(z.string()).optional(),
-  example_lines:     z.array(z.string()).optional(), // snake_case alias
+  example_lines:     z.array(z.string()).optional(),
+  examples:          z.array(z.string()).optional(), // alias model uses
   notes:             z.string().optional(),
 }).optional();
 
@@ -466,11 +482,21 @@ export const CharVoiceProfileSchema = z.object({
   character:   CharacterSchema.optional(),
   voiceNotes:  z.string().optional(),
   exampleLines: z.array(z.string()).optional().default([]),
+  examples:     z.array(z.string()).optional(), // flat alias
   // model often returns flat name + voice object
   name: z.string().optional(),
   voice:             z.union([VoiceAttrSchema, z.string()]).optional(),
-  voice_attributes:  z.union([VoiceAttrSchema, z.string()]).optional(), // LLM alias — sometimes string
-  voiceAttributes:   z.union([VoiceAttrSchema, z.string()]).optional(), // camelCase alias
+  voice_attributes:  z.union([VoiceAttrSchema, z.string()]).optional(),
+  voiceAttributes:   z.union([VoiceAttrSchema, z.string()]).optional(),
+  // flat aliases model returns directly on root
+  vocabRange:        z.string().optional(),
+  vocab:             z.string().optional(),
+  vocabularyRange:   z.string().optional(),
+  sentenceLength:    z.string().optional(),
+  emotionalDefaults: z.string().optional(),
+  emotional:         z.string().optional(),
+  speechTics:        z.string().optional(),
+  tics:              z.string().optional(),
   // other aliases
   description: z.string().optional(),
   traits: z.string().optional(),
@@ -482,16 +508,19 @@ export const CharVoiceProfileSchema = z.object({
     ?? voiceStr
     ?? p.description
     ?? p.traits
+    // flat fields model dumps directly on root object
     ?? [
-        voiceObj?.vocabularyRange ?? voiceObj?.vocabulary_range,
-        voiceObj?.sentenceLength  ?? voiceObj?.sentence_length,
-        voiceObj?.emotionalDefaults ?? voiceObj?.emotional_defaults,
-        voiceObj?.speechTics      ?? voiceObj?.speech_tics,
+        p.vocabRange ?? p.vocab ?? p.vocabularyRange ?? voiceObj?.vocabularyRange ?? voiceObj?.vocabulary_range ?? voiceObj?.vocabRange ?? voiceObj?.vocab,
+        p.sentenceLength ?? voiceObj?.sentenceLength  ?? voiceObj?.sentence_length,
+        p.emotionalDefaults ?? p.emotional ?? voiceObj?.emotionalDefaults ?? voiceObj?.emotional_defaults,
+        p.speechTics ?? p.tics ?? voiceObj?.speechTics ?? voiceObj?.speech_tics,
       ].filter(Boolean).join(". ")
     ?? "";
   const exampleLines = p.exampleLines?.length
     ? p.exampleLines
-    : (voiceObj?.exampleLines ?? voiceObj?.example_lines ?? []);
+    : p.examples?.length
+    ? p.examples
+    : (voiceObj?.exampleLines ?? voiceObj?.example_lines ?? voiceObj?.examples ?? []);
   const character = p.character ?? {
     name: p.name ?? "Character",
     role: "character",
@@ -738,7 +767,7 @@ export type CriticReport = z.infer<typeof CriticReportSchema>;
 export const SceneDescriptionSchema = z.object({
   beatKind: BeatKindLenientSchema.optional().default("SETUP"),
   kind: z.string().optional(),     // alias — model sometimes uses "kind" not "beatKind"
-  description: z.string(),
+  description: z.string().optional().default(""),
   cameraAngle: z.string()          // accept any string — model returns compound values
     .transform((s) => {
       const lower = s.toLowerCase();
@@ -807,6 +836,22 @@ export const EpisodeVoiceSchema = z.object({
 });
 export type EpisodeVoice = z.infer<typeof EpisodeVoiceSchema>;
 
+export const SubtitleLineSchema = z.object({
+  idx:   z.coerce.number().int(),
+  start: z.string(),  // "HH:MM:SS,mmm"
+  end:   z.string(),  // "HH:MM:SS,mmm"
+  text:  z.string(),  // may include "Speaker: dialogue"
+});
+export type SubtitleLine = z.infer<typeof SubtitleLineSchema>;
+
+// LLM output schema — structured lines only, avoids multi-line strings in JSON.
+export const EpisodeSubtitleOutputSchema = z.object({
+  episodeIndex: z.coerce.number().int(),
+  lines:        z.array(SubtitleLineSchema).default([]),
+});
+export type EpisodeSubtitleOutput = z.infer<typeof EpisodeSubtitleOutputSchema>;
+
+// Runtime schema — srtContent/vttContent built from lines in the workflow step.
 export const EpisodeSubtitleSchema = z.object({
   episodeIndex: z.coerce.number().int(),
   srtContent:   z.string().optional().default(""),

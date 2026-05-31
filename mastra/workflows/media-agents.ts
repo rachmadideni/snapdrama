@@ -8,6 +8,7 @@ import {
   EpisodeImagesSchema,
   EpisodeSceneDesignSchema,
   EpisodeSubtitleSchema,
+  EpisodeSubtitleOutputSchema,
   EpisodeVideoAssetSchema,
   EpisodeVoiceSchema,
   ImageGenOutputSchema,
@@ -15,6 +16,7 @@ import {
   MediaPackageSchema,
   MediaSynthesisSchema,
   VoiceSynthOutputSchema,
+  type SubtitleLine,
 } from "../schemas";
 import {
   sceneDesignerAgent,
@@ -25,12 +27,23 @@ import {
   VOICE_ID_MAP,
 } from "../agents/media-agents";
 import { uploadToR2, r2UploadTool } from "../tools/media-agents";
-import { byteplusImageProvider } from "../lib/providers/index.js";
+import { imageProviderRouter } from "../lib/providers/index.js";
 import type { CharRefPackData } from "../index.js";
 
 // Slug name → characterId for portrait lookup
 function toCharId(name: string): string {
   return name.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
+}
+
+function buildSrt(lines: SubtitleLine[]): string {
+  return lines.map((l) => `${l.idx}\n${l.start} --> ${l.end}\n${l.text}`).join("\n\n");
+}
+
+function buildVtt(lines: SubtitleLine[]): string {
+  const body = lines
+    .map((l) => `${l.start.replace(",", ".")} --> ${l.end.replace(",", ".")}\n${l.text}`)
+    .join("\n\n");
+  return `WEBVTT\n\n${body}`;
 }
 
 // Beat kind → best reference frame for visual consistency
@@ -45,6 +58,7 @@ const BEAT_FRAME_MAP: Record<string, string> = {
 
 type CharRefEntry = {
   frames: Record<string, string>;  // angle → URL
+  referenceGridUrl: string | null; // composite reference sheet (3 angles + expressions)
   portraitUrl: string | null;
   appearancePrompt: string;
 };
@@ -62,7 +76,8 @@ function buildCharRefMap(charRefPacks: CharRefPackData[]): Map<string, CharRefEn
     }
     map.set(pack.characterId, {
       frames,
-      portraitUrl: pack.portraitUrl ?? null,
+      referenceGridUrl: pack.referenceGridUrl ?? null,
+      portraitUrl:      pack.portraitUrl ?? null,
       appearancePrompt: pack.appearancePrompt,
     });
   }
@@ -210,6 +225,7 @@ const imageGenAllStep = createStep({
               return {
                 beatKind: scene.beatKind,
                 imageUrl: existingImages[existingKey],
+                scenePrompt: null,
                 seed: 0,
                 model: "cached",
                 widthPx: 1080,
@@ -220,55 +236,101 @@ const imageGenAllStep = createStep({
             const beat = beatSheet?.beats[sceneIdx];
             const seed = Math.floor(Math.random() * 999999);
 
-            // Find first character in this beat → pick best reference frame for this beat kind
-            const firstChar = beat?.characters?.[0];
-            const charId = firstChar ? toCharId(firstChar) : null;
-            const charRef = charId ? charRefMap.get(charId) : undefined;
-            const referenceImageUrls = charRef ? pickRefFrames(charRef, scene.beatKind ?? "SETUP") : [];
-            console.log(`[image-gen-debug] char=${charId} beatKind=${scene.beatKind} frames=${Object.keys(charRef?.frames ?? {}).length} refUrls=${referenceImageUrls.length} portraitUrl=${charRef?.portraitUrl ? "set" : "null"}`);
+            // All characters in this beat → collect refs
+            const beatChars = (beat?.characters ?? []).slice(0, 2); // max 2
+            const charRefs  = beatChars
+              .map((name) => ({ name, ref: charRefMap.get(toCharId(name)) }))
+              .filter((c) => c.ref);
 
-            // Build prompt — use only name+role (not personality traits) to avoid content filter
-            const charNameRole = charRef?.appearancePrompt
-              ? charRef.appearancePrompt.split(",").slice(0, 2).join(",").trim()  // "Name, role" only
-              : (firstChar ?? "the character");
+            // For I2I scene gen: use portrait only (single clear face = best consistency)
+            // Composite sheet confuses I2I model — use only as text prompt reference
+            const referenceImageUrls: string[] = [];
+            for (const { ref } of charRefs) {
+              if (!ref) continue;
+              // Portrait: single front-facing image, most reliable for I2I consistency
+              if (ref.portraitUrl) referenceImageUrls.push(ref.portraitUrl);
+            }
+
+            // Build appearance description for each character
+            const charAppearanceParts = charRefs.map(({ name, ref }) =>
+              ref?.appearancePrompt
+                ? `${name}: ${ref.appearancePrompt.split(",").slice(0, 8).join(",").trim()}`
+                : name
+            );
+            const appearanceClause = charAppearanceParts.length > 0
+              ? charAppearanceParts.join(". ")
+              : (beatChars[0] ?? "the character");
+
+            console.log(`[image-gen] ep=${design.episodeIndex} beat=${scene.beatKind} chars=${beatChars.join("+")} refUrls=${referenceImageUrls.length}`);
+
             const hasRef = referenceImageUrls.length > 0;
             const prompt = hasRef
-              ? `The person in the reference image (${charNameRole}): ${scene.imagePrompt}. Keep the character appearance consistent with the reference image. Style: ${design.visualStyle}, ${design.colorPalette[0] ?? "cinematic"}.`
-              : `${scene.imagePrompt}, featuring ${charNameRole}, style: ${design.visualStyle}, ${design.colorPalette[0] ?? "cinematic"}`;
+              ? `Reference images show the characters: ${appearanceClause}. Scene: ${scene.imagePrompt}. Maintain each character's exact appearance — face, hair, skin tone, outfit. Style: ${design.visualStyle}, ${design.colorPalette[0] ?? "cinematic"}.`
+              : `${scene.imagePrompt}. Characters and their appearance: ${appearanceClause}. Style: ${design.visualStyle}, ${design.colorPalette[0] ?? "cinematic"}`;
 
             let tempUrl: string;
             let usedModel: string;
 
             try {
               if (referenceImageUrls.length > 0) {
-                const result = await byteplusImageProvider.generateImage({
-                  model: "seededit-3-0-i2i",
+                const result = await imageProviderRouter.generateImage({
+                  model: "seedream-4-5",
                   prompt,
                   referenceImageUrls,
-                  size: "1K",
+                  size: "2K",
                 });
                 tempUrl = result.url;
-                usedModel = "seededit-3-0-i2i";
+                usedModel = "seedream-4-5-i2i";
               } else {
-                const result = await byteplusImageProvider.generateImage({
-                  model: "seedream-4-0",
+                const result = await imageProviderRouter.generateImage({
+                  model: "seedream-4-5",
                   prompt,
-                  size: "1K",
+                  size: "2K",
                 });
                 tempUrl = result.url;
-                usedModel = "seedream-4-0";
+                usedModel = "seedream-4-5";
               }
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err);
-              if (referenceImageUrls.length > 0 && (msg.includes("404") || msg.includes("NotFound") || msg.includes("does not exist"))) {
-                console.warn(`[image-gen] i2i unavailable, fallback t2i: scene ${sceneIdx} ep ${design.episodeIndex}`);
-                const result = await byteplusImageProvider.generateImage({
-                  model: "seedream-4-0",
+              const isRefError = referenceImageUrls.length > 0 && (
+                msg.includes("404") || msg.includes("NotFound") ||
+                msg.includes("does not exist") || msg.includes("Timeout") ||
+                msg.includes("timeout") || msg.includes("400")
+              );
+              const isSensitive = msg.includes("SensitiveContent") || msg.includes("sensitive");
+
+              if (isSensitive) {
+                // Retry with safety prefix stripping bathroom/body context
+                console.warn(`[image-gen] sensitive content detected, retry with safe prompt: ep=${design.episodeIndex} scene=${sceneIdx}`);
+                const safePrompt = `${prompt} Fully clothed professional setting. No nudity. Family-friendly. Cinematic drama.`;
+                try {
+                  const result = await imageProviderRouter.generateImage({
+                    model: "seedream-4-5",
+                    prompt: safePrompt,
+                    size: "2K",
+                  });
+                  tempUrl = result.url;
+                  usedModel = "seedream-4-5-safe";
+                } catch {
+                  // Last resort: generic placeholder prompt
+                  const genericPrompt = `${charAppearanceParts[0] ?? "A person"} standing in an interior space, dramatic cinematic lighting, vertical 9:16, photorealistic.`;
+                  const result = await imageProviderRouter.generateImage({
+                    model: "seedream-4-5",
+                    prompt: genericPrompt,
+                    size: "2K",
+                  });
+                  tempUrl = result.url;
+                  usedModel = "seedream-4-5-generic";
+                }
+              } else if (isRefError) {
+                console.warn(`[image-gen] i2i ref unavailable (${msg.slice(0, 80)}), fallback t2i: ep=${design.episodeIndex} scene=${sceneIdx}`);
+                const result = await imageProviderRouter.generateImage({
+                  model: "seedream-4-5",
                   prompt,
-                  size: "1K",
+                  size: "2K",
                 });
                 tempUrl = result.url;
-                usedModel = "seedream-4-0-fallback";
+                usedModel = "seedream-4-5-fallback";
               } else {
                 throw err;
               }
@@ -282,11 +344,12 @@ const imageGenAllStep = createStep({
             const key = `frames/ep${design.episodeIndex}_beat${sceneIdx}_${hash}.jpg`;
             const imageUrl = await uploadToR2(key, buffer, "image/jpeg");
 
-            console.log(`[image-gen] ep=${design.episodeIndex} beat=${scene.beatKind} model=${usedModel} char=${firstChar ?? "none"}`);
+            console.log(`[image-gen] ep=${design.episodeIndex} beat=${scene.beatKind} model=${usedModel} chars=${beatChars.join("+") || "none"}`);
 
             return {
               beatKind: scene.beatKind,
               imageUrl,
+              scenePrompt: prompt,
               seed,
               model: usedModel,
               widthPx: 1080,
@@ -402,11 +465,10 @@ const subtitleAllStep = createStep({
       criticReport.scriptPackage.scripts.map(async (script) => {
         const voice = episodeVoices.find((v) => v.episodeIndex === script.episodeIndex);
 
-        return await generateStructured(
+        const output = await generateStructured(
           subtitleGeneratorAgent,
-          `Generate subtitles for episode ${script.episodeIndex} — "${script.episodeTitle}".
+          `Generate subtitle timing data for episode ${script.episodeIndex} — "${script.episodeTitle}".
 
-Series ID: ${seriesId}
 Language: ${criticReport.bible.brief.language}
 
 Script lines with timings:
@@ -421,9 +483,30 @@ ${JSON.stringify(
   ),
   null,
   2,
-)}`,
-          EpisodeSubtitleSchema,
+)}
+
+Output a JSON object: { "episodeIndex": ${script.episodeIndex}, "lines": [ { "idx": 1, "start": "00:00:01,000", "end": "00:00:04,000", "text": "Speaker: line text" }, ... ] }`,
+          EpisodeSubtitleOutputSchema,
         );
+
+        const srtContent = buildSrt(output.lines);
+        const vttContent = buildVtt(output.lines);
+
+        // Upload SRT to R2
+        let subtitleUrl = `https://placeholder.r2.dev/subtitle-stub.srt`;
+        try {
+          const srtKey = `series/${seriesId}/ep${script.episodeIndex}.srt`;
+          subtitleUrl = await uploadToR2(srtKey, srtContent, "text/plain; charset=utf-8");
+        } catch (e) {
+          console.warn(`[subtitle] R2 upload failed ep ${script.episodeIndex}:`, e);
+        }
+
+        return EpisodeSubtitleSchema.parse({
+          episodeIndex: output.episodeIndex,
+          srtContent,
+          vttContent,
+          subtitleUrl,
+        });
       }),
     );
 
@@ -465,24 +548,21 @@ const videoAssemblyAllStep = createStep({
             : 1500,
         }));
 
-        const parsed = await generateStructured(
-          videoAssemblerAgent,
-          `Assemble video for episode ${ep.index} — "${ep.title}".
+        // Video assembly is a stub — real video pipeline (FFmpeg/Remotion) runs outside Mastra.
+        // Construct the asset record directly; no LLM call needed here.
+        const durationSec = voice ? Math.round(voice.durationMs / 1000) : frames.length * 1.5;
+        const parsed = {
+          episodeIndex: ep.index,
+          episodeTitle: ep.title,
+          videoUrl:     `https://placeholder.r2.dev/videos/ep${ep.index}-stub.mp4`,
+          thumbnailUrl: frames[0]?.imageUrl ?? `https://placeholder.r2.dev/thumb/ep${ep.index}.jpg`,
+          durationSec,
+          format:       criticReport.bible.brief.format ?? "vertical-9:16",
+          resolution:   "1080x1920",
+          sizeBytes:    0,
+        };
 
-Format: ${criticReport.bible.brief.format}
-Resolution: 1080x1920
-
-Frames (${frames.length}):
-${JSON.stringify(frames, null, 2)}
-
-Audio URL: ${voice?.audioUrl ?? ""}
-Audio duration: ${voice ? voice.durationMs / 1000 : 0}s
-SRT subtitle content:
-${subtitles?.srtContent ?? ""}`,
-          EpisodeVideoAssetSchema,
-        );
-
-        return { ...parsed, episodeIndex: ep.index, episodeTitle: ep.title };
+        return parsed;
       }),
     );
 
@@ -512,39 +592,43 @@ const manifestBuildStep = createStep({
     const { criticReport, episodeAssets, episodeSubtitles } = inputData;
     const seriesId = criticReport.bible.arc.title.replace(/\s+/g, "-").toLowerCase();
 
-    const parsed = await generateStructured(
-      manifestBuilderAgent,
-      `Build series manifest.
+    // Manifest is pure aggregation — construct directly, no LLM needed.
+    const episodes = episodeAssets.map((a) => {
+      const sub = episodeSubtitles.find((s) => s.episodeIndex === a.episodeIndex);
+      return {
+        index:       a.episodeIndex,
+        title:       a.episodeTitle,
+        videoUrl:    a.videoUrl,
+        thumbnailUrl: a.thumbnailUrl,
+        subtitleUrl: sub?.subtitleUrl ?? "https://placeholder.r2.dev/subtitle-stub.srt",
+        durationSec: a.durationSec,
+        format:      a.format,
+        resolution:  a.resolution,
+      };
+    });
 
-Series ID: ${seriesId}
-Series title: ${criticReport.bible.arc.title}
-Language: ${criticReport.bible.brief.language}
-Format: ${criticReport.bible.brief.format}
+    const manifestData = {
+      seriesTitle:      criticReport.bible.arc.title,
+      seriesId,
+      totalEpisodes:    episodes.length,
+      totalDurationSec: episodes.reduce((s, e) => s + e.durationSec, 0),
+      format:           criticReport.bible.brief.format ?? "vertical-9:16",
+      language:         criticReport.bible.brief.language ?? "id",
+      episodes,
+      manifestUrl:      `https://placeholder.r2.dev/series/${seriesId}/manifest.json`,
+      createdAt:        new Date().toISOString(),
+    };
 
-Episode assets:
-${JSON.stringify(
-  episodeAssets.map((a) => ({
-    index: a.episodeIndex,
-    title: a.episodeTitle,
-    videoUrl: a.videoUrl,
-    thumbnailUrl: a.thumbnailUrl,
-    durationSec: a.durationSec,
-    format: a.format,
-    resolution: a.resolution,
-  })),
-  null,
-  2,
-)}
+    // Upload manifest JSON to R2
+    try {
+      const key = `series/${seriesId}/manifest.json`;
+      const url = await uploadToR2(key, JSON.stringify(manifestData, null, 2), "application/json");
+      manifestData.manifestUrl = url;
+    } catch (e) {
+      console.warn("[manifest] R2 upload failed:", e);
+    }
 
-Subtitle URLs:
-${JSON.stringify(
-  episodeSubtitles.map((s) => ({ index: s.episodeIndex, subtitleUrl: s.subtitleUrl })),
-  null,
-  2,
-)}`,
-      MediaManifestSchema,
-    );
-
+    const parsed = MediaManifestSchema.parse(manifestData);
     return { criticReport, episodeAssets, manifest: parsed };
   },
 });

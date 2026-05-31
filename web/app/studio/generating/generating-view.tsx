@@ -136,7 +136,7 @@ export function GeneratingView({ jobId, projectId }: GeneratingViewProps) {
             </Button>
           )}
           {isCompleted && isMediaJob && resolvedProjectId && (
-            <Button onClick={() => router.push(`/studio/production/${resolvedProjectId}/refs`)}>
+            <Button onClick={() => router.push(`/studio/production/${resolvedProjectId}/scenes`)}>
               View Results →
             </Button>
           )}

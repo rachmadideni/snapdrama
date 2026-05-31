@@ -1,7 +1,7 @@
 import type { Job } from "bullmq";
 import { createHash } from "node:crypto";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
-import { byteplusImageProvider } from "@snapdrama/mastra-pipeline";
+import { imageProviderRouter } from "@snapdrama/mastra-pipeline";
 import { loadCharacterRefPacks, savePortraitUrl, insertCostEvent } from "../db.js";
 import type { PipelineJobData, PipelineJobResult } from "../queues.js";
 
@@ -83,7 +83,7 @@ export async function processPortraitGenJob(
 
     if (char.referenceImageUrl) {
       try {
-        const result = await byteplusImageProvider.generateImage({
+        const result = await imageProviderRouter.generateImage({
           model: "seededit-3-0-i2i",
           prompt: `${char.appearancePrompt}${PORTRAIT_SUFFIX_I2I}`,
           referenceImageUrl: char.referenceImageUrl,
@@ -97,7 +97,7 @@ export async function processPortraitGenJob(
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.includes("404") || msg.includes("NotFound") || msg.includes("does not exist")) {
           console.warn(`[portrait-gen] SeedEdit i2i unavailable, falling back to t2i: ${msg}`);
-          const result = await byteplusImageProvider.generateImage({
+          const result = await imageProviderRouter.generateImage({
             model: "seedream-4-0",
             prompt: `${char.appearancePrompt}${PORTRAIT_SUFFIX_T2I}`,
             size: "2K",
@@ -110,7 +110,7 @@ export async function processPortraitGenJob(
         }
       }
     } else {
-      const result = await byteplusImageProvider.generateImage({
+      const result = await imageProviderRouter.generateImage({
         model: "seedream-4-0",
         prompt: `${char.appearancePrompt}${PORTRAIT_SUFFIX_T2I}`,
         size: "2K",

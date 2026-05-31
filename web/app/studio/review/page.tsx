@@ -114,10 +114,16 @@ function ReviewContent() {
             Run Critic only
           </Button>
           <Button
-            onClick={() => continueToStage("media")}
+            onClick={() => {
+              if (projectId) {
+                router.push(`/studio/production/${projectId}/refs`);
+              } else {
+                continueToStage("media");
+              }
+            }}
             disabled={!isReady || !brief}
           >
-            Continue to Media →
+            Assign Characters →
           </Button>
         </div>
       </div>

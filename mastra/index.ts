@@ -151,7 +151,7 @@ export async function runMediaAgents(
 }
 
 // ── Provider re-exports (for worker package imports) ─────────────────────────
-export { byteplusImageProvider } from "./lib/providers/index.js";
+export { byteplusImageProvider, imageProviderRouter } from "./lib/providers/index.js";
 
 // ── Full pipeline (Brief → MediaPackage) ──────────────────────────────────────
 

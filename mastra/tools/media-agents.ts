@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createHash } from "node:crypto";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { GeneratedFrameSchema, LineTimingSchema } from "../schemas";
-import { imageProviderRouter } from "../lib/providers/index.js";
+import { imageProviderRouter, ttsSynthesize } from "../lib/providers/index.js";
 
 // ── Cloudflare R2 client (S3-compatible, zero egress fees) ────────────────────
 // Required env vars:
@@ -110,7 +110,7 @@ export const imageGenerateTool = createTool({
 
 export const voiceSynthTool = createTool({
   id: "voice-synth",
-  description: "Synthesize one line via ElevenLabs. Returns R2 audio chunk URL + duration.",
+  description: "Synthesize one line of dialogue. Routes to Cloudflare TTS or ElevenLabs based on TTS_PROVIDER config. Returns R2 audio chunk URL + duration.",
   inputSchema: z.object({
     text: z.string(),
     speaker: z.string(),
@@ -119,13 +119,9 @@ export const voiceSynthTool = createTool({
     modelId: z.string().default("eleven_multilingual_v2"),
   }),
   outputSchema: z.object({ audioChunkUrl: z.string().url(), durationMs: z.number().int() }),
-  execute: async ({ text }) => {
-    // TODO: const audio = await elevenlabs.generate({ voice: voiceId, text });
-    const estimatedMs = Math.round((text.split(" ").length / 2.5) * 1000);
-    return {
-      audioChunkUrl: `${R2_PUBLIC_URL}/voice/chunks/stub_${Date.now()}.mp3`,
-      durationMs: estimatedMs,
-    };
+  execute: async ({ text, voiceId, modelId }) => {
+    const { url, durationMs } = await ttsSynthesize(text, voiceId, modelId);
+    return { audioChunkUrl: url, durationMs };
   },
 });
 

@@ -51,6 +51,7 @@ export async function generateStructured<T>(
   agent: Agent,
   prompt: string,
   schema: z.ZodType<T>,
+  { maxTokens }: { maxTokens?: number } = {},
 ): Promise<T> {
   // Build field hint from Zod object shape
   const fieldHint = (() => {
@@ -73,7 +74,7 @@ IMPORTANT: Respond with ONLY a valid JSON object or array. No markdown code bloc
   // Convert Zod → JSON Schema for Ollama structured output (enforces shape at decode time)
   // No response_format — local Ollama models loop when this is set.
   // JSON enforced via prompt instruction only.
-  const opts: GenerateOpts = {};
+  const opts: GenerateOpts = maxTokens ? { maxTokens } : {};
 
   if (process.env.DEBUG_PROMPTS === "true") {
     console.log(`\n${"=".repeat(60)}`);
@@ -107,6 +108,8 @@ IMPORTANT: Respond with ONLY a valid JSON object or array. No markdown code bloc
   const preCleaned = extracted
     .replace(/,\s*([}\]])/g, "$1")           // trailing commas before } or ]
     .replace(/([}\]]),\s*([}\]])/g, "$1$2")  // double closing with comma between
+    // Fix: "overall33" or `overall33` → "overall": 33  (LLM drops colon+space between key and value)
+    .replace(/"?([a-zA-Z][a-zA-Z0-9_]*)(\d+)([,\s}\]])/g, (_m, k, v, tail) => `"${k}": ${v}${tail}`)
     // Fix: model closes outer object early then adds duplicate key
     // e.g. ..."}}, "beats":[  →  ..."},  (keep only one closing brace for beat obj)
     .replace(/\}\}\s*,\s*"beats"\s*:\s*\[/g, '}, "beats":[')
@@ -120,9 +123,11 @@ IMPORTANT: Respond with ONLY a valid JSON object or array. No markdown code bloc
   try {
     parsed = JSON.parse(jsonrepair(preCleaned));
   } catch {
-    // Last resort: try truncating at progressively earlier closing braces/brackets
+    // Truncation recovery: walk back from end, close open brackets, try jsonrepair
     let repaired = false;
-    const closers = ["}}", "}]}", "}]", "}}", "}"];
+
+    // Strategy 1: walk back char-by-char to last complete object/array boundary
+    const closers = ["}]}", "}]", "}", "}}", "}]}", "]"];
     for (const closer of closers) {
       const idx = preCleaned.lastIndexOf(closer);
       if (idx > 0) {
@@ -133,6 +138,30 @@ IMPORTANT: Respond with ONLY a valid JSON object or array. No markdown code bloc
         } catch { /* try next */ }
       }
     }
+
+    // Strategy 2: count unclosed brackets and auto-close them
+    if (!repaired) {
+      try {
+        let s = preCleaned;
+        // Remove trailing incomplete string (e.g. "line": "Band ini...)
+        s = s.replace(/"[^"]*$/, "");
+        // Count open/close brackets
+        let opens = 0; let openArr = 0;
+        for (const ch of s) {
+          if (ch === "{") opens++;
+          else if (ch === "}") opens--;
+          else if (ch === "[") openArr++;
+          else if (ch === "]") openArr--;
+        }
+        // Strip trailing comma/colon fragments
+        s = s.replace(/[,:{[]+\s*$/, "");
+        // Close open arrays then objects
+        s += "]".repeat(Math.max(0, openArr)) + "}".repeat(Math.max(0, opens));
+        parsed = JSON.parse(jsonrepair(s));
+        repaired = true;
+      } catch { /* fall through */ }
+    }
+
     if (!repaired) {
       throw new Error(
         `generateStructured: could not parse LLM output as JSON.\nRaw (first 300): ${raw.slice(0, 300)}`,

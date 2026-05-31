@@ -253,12 +253,35 @@ export async function processPipelineJob(
         { label: "Generating scene images", status: "active" },
       ]);
       const charRefPackRows = await loadCharacterRefPacks(projectId);
+
+      // Gate: warn or throw if char refs are not ready.
+      // CHAR_REF_GATE=strict → throw (prevents wasting image gen budget).
+      // Default: warn and proceed with T2I fallback for unready chars.
+      const missingPortrait = charRefPackRows.filter((p) => !p.portraitUrl);
+      const notApproved     = charRefPackRows.filter((p) => p.portraitUrl && !p.approved);
+      if (missingPortrait.length > 0 || notApproved.length > 0) {
+        const ids = [
+          ...missingPortrait.map((p) => `${p.characterId}(no-portrait)`),
+          ...notApproved.map((p) => `${p.characterId}(not-approved)`),
+        ].join(", ");
+        if (process.env.CHAR_REF_GATE === "strict") {
+          throw new Error(`[media] char refs not ready — abort to prevent T2I waste: ${ids}`);
+        }
+        console.warn(`[media] char ref gate: ${missingPortrait.length + notApproved.length} not ready — T2I fallback for: ${ids}`);
+      }
+
+      // Warn if grids missing — I2I still works via portraitUrl fallback, but consistency is lower.
+      const missingGrid = charRefPackRows.filter((p) => p.portraitUrl && !p.referenceGridUrl);
+      if (missingGrid.length > 0) {
+        console.warn(`[media] ${missingGrid.length} char(s) have portrait but no reference grid — using portrait as single I2I ref: ${missingGrid.map((p) => p.characterId).join(", ")}`);
+      }
+
       const charRefPacks = charRefPackRows.map((p) => ({
-        characterId:       p.characterId,
-        portraitUrl:       p.portraitUrl,
-        referenceGridUrl:  p.referenceGridUrl,
+        characterId:        p.characterId,
+        portraitUrl:        p.portraitUrl,
+        referenceGridUrl:   p.referenceGridUrl,
         referenceFrameUrls: p.referenceFrameUrls as Record<string, string> | null,
-        appearancePrompt:  p.appearancePrompt,
+        appearancePrompt:   p.appearancePrompt,
       }));
       const existingImages = await loadClipImages(projectId);
       const media = await runMediaAgents(report, projectId, charRefPacks, existingImages);

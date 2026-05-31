@@ -61,7 +61,9 @@ Score dialogue for each episode across four axes (0–100):
 - cliffLine: last line forces "what happens next?"
 
 overall = hookLine×30% + cliffLine×25% + emotionPunch×25% + naturalness×20%.
-Flag line-level issues (lineIndex + beatKind). severity: info | warn | block.
+
+Flags: output ONLY severity=warn or severity=block. Max 3 flags per episode total.
+Do NOT output per-line issue arrays or explanatory text. Scores + flags only.
 Score >85 only for genuinely tier-1 dialogue.
 
 Output: ScriptBatchScoreSchema covering all episodes.

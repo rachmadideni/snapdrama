@@ -67,6 +67,7 @@ Series tone: ${bible.brief.tone}
 Genre: ${bible.brief.genre}
 Theme: ${bible.arc.theme}`,
       z.array(CharVoiceProfileSchema),
+      { maxTokens: 2048 },
     );
     return { bible, hits, charVoiceProfiles: parsed };
   },
@@ -157,7 +158,7 @@ Dialogue memory (reuse patterns for HOOK + CLIFF):
 ${memoryBlock}`;
 
         const agent = flags.length > 0 ? dialoguePatcherAgent : dialogueWriterAgent;
-        return await generateStructured(agent, prompt, EpisodeScriptSchema);
+        return await generateStructured(agent, prompt, EpisodeScriptSchema, { maxTokens: 8192 });
       }),
     );
 
@@ -193,6 +194,7 @@ ${JSON.stringify(charVoiceProfiles, null, 2)}
 Scripts (first 5 + last 2 for brevity, total ${scripts.length}):
 ${JSON.stringify([...scripts.slice(0, 5), ...scripts.slice(-2)], null, 2)}`,
       VoiceConsistencyReportSchema,
+      { maxTokens: 2048 },
     );
 
     return { bible, charVoiceProfiles, scripts, voiceConsistency: parsed };
@@ -232,6 +234,7 @@ Score threshold: ${TARGET_OVERALL}
 Scripts:
 ${JSON.stringify(scripts, null, 2)}`,
       ScriptBatchScoreSchema,
+      { maxTokens: 4096 },
     );
 
     return {

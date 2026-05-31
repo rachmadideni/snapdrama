@@ -57,7 +57,7 @@ const arcGenerateStep = createStep({
     const { brief, hits = [], previousArc, previousScore } = inputData;
     const prompt = buildArcPrompt(brief, hits, previousArc, previousScore);
     const agent = previousArc ? arcPatcherAgent : arcGeneratorAgent;
-    const parsed = await generateStructured(agent, prompt, ArcSchema);
+    const parsed = await generateStructured(agent, prompt, ArcSchema, { maxTokens: 4096 });
     return {
       brief,
       arc: parsed,
@@ -95,7 +95,7 @@ Characters: ${char1}, ${char2}.
 Return ONLY this JSON (fill ... with real content, keep same structure):
 {"episodeIndex":${ep.index},"episodeTitle":"${ep.title}","beats":[{"kind":"HOOK","startSec":0,"endSec":8,"description":"...","characters":["${char1}"],"location":"..."},{"kind":"SETUP","startSec":8,"endSec":25,"description":"...","characters":["${char1}","${char2}"],"location":"..."},{"kind":"RISE","startSec":25,"endSec":50,"description":"...","characters":["${char1}","${char2}"],"location":"..."},{"kind":"TURN","startSec":50,"endSec":70,"description":"...","characters":["${char1}","${char2}"],"location":"..."},{"kind":"PEAK","startSec":70,"endSec":82,"description":"...","characters":["${char1}"],"location":"..."},{"kind":"CLIFF","startSec":82,"endSec":${totalSec},"description":"...","characters":["${char1}"],"location":"..."}]}`;
 
-      sheets.push(await generateStructured(beatPlannerAgent, prompt, BeatSheetSchema));
+      sheets.push(await generateStructured(beatPlannerAgent, prompt, BeatSheetSchema, { maxTokens: 2048 }));
     }
 
     return { brief, arc, beatSheets: sheets };
@@ -137,6 +137,7 @@ ${JSON.stringify(arc, null, 2)}
 Beat sheets:
 ${JSON.stringify(beatSheets, null, 2)}`,
       ContinuityReportSchema,
+      { maxTokens: 2048 },
     );
     return { brief, arc, beatSheets, continuity: parsed };
   },
@@ -170,6 +171,7 @@ ${JSON.stringify(arc, null, 2)}
 Beat sheets (first 5 + last 2 shown for brevity, total ${beatSheets.length}):
 ${JSON.stringify([...beatSheets.slice(0, 5), ...beatSheets.slice(-2)], null, 2)}`,
       ScoreSchema,
+      { maxTokens: 2048 },
     );
 
     const prev = getStepResult(arcGenerateStep);

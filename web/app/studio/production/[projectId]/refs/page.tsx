@@ -40,7 +40,7 @@ export default async function RefsPage({ params }: Props) {
           </div>
           <h1 className="text-xl font-semibold">Character References</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Auto-generate portraits using Seedream-4 (I2I). Approve before starting media production.
+            Generate and approve character portraits before starting media production.
           </p>
         </div>
         <div className="text-xs text-muted-foreground">{title}</div>

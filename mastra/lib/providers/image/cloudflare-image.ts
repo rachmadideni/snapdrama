@@ -52,16 +52,12 @@ const COST_T2I = 0.001;
 const COST_I2I = 0.003;
 
 // ── Image-to-float-array conversion (required by CF SD img2img) ───────────────
-// CF img2img expects: { image: number[] }  where values are 0-255 uint8 RGB pixels.
-// We fetch the reference image and convert its raw bytes to a JS number array.
-
-async function imageUrlToFloatArray(url: string): Promise<number[]> {
+// CF img2img accepts image_b64 (base64 string) — simpler than uint8 array.
+async function imageUrlToBase64(url: string): Promise<string> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`CF provider: failed to fetch reference image ${url}`);
   const buffer = await res.arrayBuffer();
-  // CF expects raw pixel bytes as an array — send the raw file bytes as numbers.
-  // SD v1.5 img2img docs say: array of ints (0-255), the raw image file bytes.
-  return Array.from(new Uint8Array(buffer));
+  return Buffer.from(buffer).toString("base64");
 }
 
 // ── Provider ─────────────────────────────────────────────────────────────────
@@ -93,8 +89,9 @@ export class CloudflareImageProvider implements ImageProvider {
 
     if (isI2I) {
       if (!req.referenceImageUrl) throw new Error("CF I2I: referenceImageUrl required");
-      body.image    = await imageUrlToFloatArray(req.referenceImageUrl);
-      body.strength = 0.75; // how much to deviate from reference (0=copy, 1=ignore)
+      body.image_b64 = await imageUrlToBase64(req.referenceImageUrl);
+      body.strength  = 0.75; // 0=copy reference, 1=ignore reference
+      body.guidance  = 7.5;  // docs: guidance (not guidance_scale)
     }
 
     if (req.seed != null) body.seed = req.seed;

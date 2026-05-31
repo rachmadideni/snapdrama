@@ -189,3 +189,87 @@ export const aiModels = pgTable("ai_models", {
 
 export type AiModel    = typeof aiModels.$inferSelect;
 export type NewAiModel = typeof aiModels.$inferInsert;
+
+// ── AI Providers ──────────────────────────────────────────────────────────────
+
+export const aiProviders = pgTable("ai_providers", {
+  id:        uuid("id").primaryKey().defaultRandom(),
+  slug:      text("slug").notNull().unique(),    // "byteplus-ark"
+  name:      text("name").notNull(),             // "BytePlus Ark"
+  baseUrl:   text("base_url").notNull(),
+  apiKeyEnv: text("api_key_env").notNull(),      // env var name holding the key
+  enabled:   boolean("enabled").notNull().default(true),
+});
+
+export type AiProvider    = typeof aiProviders.$inferSelect;
+export type NewAiProvider = typeof aiProviders.$inferInsert;
+
+// ── Provider Models (API-synced model catalog) ────────────────────────────────
+
+export const providerModels = pgTable("provider_models", {
+  id:               uuid("id").primaryKey().defaultRandom(),
+  providerId:       uuid("provider_id").notNull().references(() => aiProviders.id),
+  name:             text("name").notNull().unique(),   // versioned API model ID
+  label:            text("label").notNull(),            // human-readable name from API
+  category:         text("category").notNull(),         // llm | image | video | audio
+  tag:              text("tag"),                        // Pro | Fast | T2I | I2I
+  domain:           text("domain"),                     // LLM | VLM | ImageGeneration | VideoGeneration | 3DGeneration
+  bpStatus:         text("bp_status"),                  // null=active, "Retiring", "Shutdown"
+  taskTypes:        jsonb("task_types").$type<string[]>(),
+  inputModalities:  jsonb("input_modalities").$type<string[]>(),
+  outputModalities: jsonb("output_modalities").$type<string[]>(),
+  structuredOutputs: boolean("structured_outputs"),
+  functionCalling:  boolean("function_calling"),
+  contextWindow:    integer("context_window"),
+  enabled:          boolean("enabled").notNull().default(true),
+}, (t) => [
+  index("idx_provider_models_category").on(t.category),
+  index("idx_provider_models_provider").on(t.providerId),
+]);
+
+export type ProviderModel    = typeof providerModels.$inferSelect;
+export type NewProviderModel = typeof providerModels.$inferInsert;
+
+// ── Character Library ─────────────────────────────────────────────────────────
+
+export const characters = pgTable("characters", {
+  id:               uuid("id").primaryKey().defaultRandom(),
+  // ── Identity ──────────────────────────────────────────────────────────────
+  name:             text("name").notNull(),
+  gender:           text("gender"),
+  ageRange:         text("age_range"),
+  ethnicity:        text("ethnicity"),
+  characterTrope:   text("character_trope"),
+  emotionalType:    text("emotional_type"),
+  socialClass:      text("social_class"),
+  // ── Visual Anchor ─────────────────────────────────────────────────────────
+  referenceImageUrl:  text("reference_image_url"),
+  referenceImageHash: text("reference_image_hash"),
+  faceDescription:  text("face_description"),
+  hairDescription:  text("hair_description"),
+  signatureOutfit:  text("signature_outfit"),
+  colorPalette:     text("color_palette"),
+  // ── Expression Signature ──────────────────────────────────────────────────
+  defaultExpression: text("default_expression"),
+  signatureEmotion:  text("signature_emotion"),
+  shotStyle:         text("shot_style"),
+  // ── Behavioral Signature ──────────────────────────────────────────────────
+  recurringGesture: text("recurring_gesture"),
+  speechPattern:    text("speech_pattern"),
+  personalityTags:  jsonb("personality_tags").$type<string[]>(),
+  // ── Narrative Anchor ──────────────────────────────────────────────────────
+  coreWound:         text("core_wound"),
+  signatureConflict: text("signature_conflict"),
+  description:       text("description"),
+  // ── Generated ─────────────────────────────────────────────────────────────
+  appearancePrompt:  text("appearance_prompt"),
+  portraitUrl:       text("portrait_url"),
+  status:            text("status").notNull().default("draft"),
+  createdAt:         timestamp("created_at").defaultNow().notNull(),
+  updatedAt:         timestamp("updated_at").defaultNow().notNull(),
+}, (t) => [
+  index("idx_characters_status").on(t.status),
+]);
+
+export type Character    = typeof characters.$inferSelect;
+export type NewCharacter = typeof characters.$inferInsert;

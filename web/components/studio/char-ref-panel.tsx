@@ -27,7 +27,8 @@ export function CharRefPanel({ packs: initialPacks, projectId }: Props) {
   const [gridJobId, setGridJobId]         = useState<string | null>(null);
   const [isGridGenerating, setIsGridGenerating] = useState(false);
 
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError]           = useState<string | null>(null);
+  const [initializing, setInitializing] = useState(false);
 
   const pendingPortraits     = packs.filter((p) => !p.portraitUrl);
   const pendingPortraitCount = pendingPortraits.length;
@@ -82,7 +83,15 @@ export function CharRefPanel({ packs: initialPacks, projectId }: Props) {
     setIsStartingMedia(true);
     const res = await fetch(`/api/project/${projectId}/start-media`, { method: "POST" });
     const json = await res.json();
-    if (!res.ok) { setError(json.error ?? "Failed to start media pipeline."); setIsStartingMedia(false); return; }
+    if (!res.ok) {
+      const msg =
+        res.status === 409
+          ? json.message ?? `Characters not ready: ${(json.characters as string[] | undefined)?.join(", ")}`
+          : (json.error ?? "Failed to start media pipeline.");
+      setError(msg);
+      setIsStartingMedia(false);
+      return;
+    }
     router.push(`/studio/generating?jobId=${json.jobId}&projectId=${projectId}`);
   };
 
@@ -116,6 +125,13 @@ export function CharRefPanel({ packs: initialPacks, projectId }: Props) {
     );
   }, []);
 
+  const handlePortraitReset = (packId: string) => {
+    setPacks((prev) =>
+      prev.map((p) => (p.id === packId ? { ...p, portraitUrl: null, portraitHash: null, approved: false } : p)),
+    );
+    if (!isPortraitGenerating) generatePortraits();
+  };
+
   const handleApprove = async (packId: string) => {
     const res = await fetch(
       `/api/project/${projectId}/character-refs/${packId}/approve`,
@@ -125,13 +141,28 @@ export function CharRefPanel({ packs: initialPacks, projectId }: Props) {
     setPacks((prev) => prev.map((p) => (p.id === packId ? { ...p, approved: true } : p)));
   };
 
+  const initCharRefs = async () => {
+    setInitializing(true);
+    setError(null);
+    const res = await fetch(`/api/project/${projectId}/init-char-refs`, { method: "POST" });
+    const data = await res.json();
+    setInitializing(false);
+    if (!res.ok) { setError(data.error ?? "Failed to initialize"); return; }
+    if (data.created === 0 && data.total === 0) { setError("No characters found in arc. Run story pipeline first."); return; }
+    router.refresh();
+  };
+
   if (packs.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed p-10 text-center space-y-2">
+      <div className="rounded-lg border border-dashed p-10 text-center space-y-3">
         <p className="text-sm font-medium">No character ref packs yet</p>
         <p className="text-xs text-muted-foreground">
-          Run the story pipeline first. CharRefPack records are created automatically after the critic stage.
+          Initialize character slots from the story arc, then cast library characters or generate portraits.
         </p>
+        {error && <p className="text-xs text-destructive">{error}</p>}
+        <Button size="sm" variant="outline" onClick={initCharRefs} disabled={initializing}>
+          {initializing ? "Initializing…" : "Initialize from Arc"}
+        </Button>
       </div>
     );
   }
@@ -146,7 +177,19 @@ export function CharRefPanel({ packs: initialPacks, projectId }: Props) {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap justify-end">
-          {/* Gen buttons — hidden once all approved */}
+          {/* Generate Grids — always visible when portraits exist (even if all approved) */}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={isPortraitGenerating || isGridGenerating || pendingGridCount === 0}
+            onClick={generateGrids}
+          >
+            {isGridGenerating
+              ? "Generating grids…"
+              : `Generate Grids${pendingGridCount > 0 ? ` (${pendingGridCount})` : ""}`}
+          </Button>
+
+          {/* Portrait + Approve buttons — hidden once all approved */}
           {!allApproved && (
             <>
               <Button
@@ -164,17 +207,6 @@ export function CharRefPanel({ packs: initialPacks, projectId }: Props) {
                   : i2iCount > 0
                   ? `Generate Portraits (${i2iCount} × i2i)`
                   : `Generate Portraits (${t2iCount})`}
-              </Button>
-
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={isPortraitGenerating || isGridGenerating || pendingGridCount === 0}
-                onClick={generateGrids}
-              >
-                {isGridGenerating
-                  ? "Generating grids…"
-                  : `Generate Grids${pendingGridCount > 0 ? ` (${pendingGridCount})` : ""}`}
               </Button>
 
               {allHavePortraits && !allApproved && (
@@ -208,7 +240,7 @@ export function CharRefPanel({ packs: initialPacks, projectId }: Props) {
       {portraitJobId && (
         <PortraitProgressBar
           jobId={portraitJobId}
-          label="Generating portraits (Seedream-4)…"
+          label="Generating portraits…"
           onComplete={onPortraitComplete}
           onError={onPortraitError}
         />
@@ -216,7 +248,7 @@ export function CharRefPanel({ packs: initialPacks, projectId }: Props) {
       {gridJobId && (
         <PortraitProgressBar
           jobId={gridJobId}
-          label={`Generating reference grids — 9 angles × ${packs.filter((p) => p.portraitUrl && !p.referenceGridUrl).length} characters (Seedream-4 I2I)…`}
+          label={`Generating reference grids — 9 angles × ${packs.filter((p) => p.portraitUrl && !p.referenceGridUrl).length} characters…`}
           onComplete={onGridComplete}
           onError={onGridError}
         />
@@ -240,6 +272,7 @@ export function CharRefPanel({ packs: initialPacks, projectId }: Props) {
             isGridGenerating={isGridGenerating}
             onApprove={handleApprove}
             onRefImageChange={handleRefImageChange}
+            onPortraitReset={handlePortraitReset}
           />
         ))}
       </div>
